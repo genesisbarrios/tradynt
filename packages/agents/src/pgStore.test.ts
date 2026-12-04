@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_RISK_CONFIG } from "@tradynt/risk";
+import { hashPayload } from "@tradynt/audit";
 import { PgStore, type Db } from "./pgStore";
 import type { ProposalRecord } from "./store";
 
@@ -95,5 +96,25 @@ describe("PgStore against the real migration", () => {
     await store.markSeen("news:a");
     await store.markSeen("news:a");
     expect(await store.hasSeen("news:a")).toBe(true);
+  });
+
+  it("replay bundle: full chain for a decision, and the inputs hash survives the jsonb round trip", async () => {
+    const inputs = { z: 1, a: { y: [3, 2, { k: "v", b: null }], x: 0.30000000000000004 }, pair: "SAUCE/HBAR" };
+    const d = { ...decision(), inputs, inputsHash: hashPayload(inputs) };
+    await store.saveDecision(d);
+    await store.saveRisk({ decisionId: d.id, phase: "propose", pass: true, checks: [], config: DEFAULT_RISK_CONFIG, createdAt: NOW - 9 });
+    const p = proposal(d.id);
+    await store.saveProposal(p);
+    await store.saveRisk({ decisionId: d.id, phase: "approve", pass: true, checks: [], config: DEFAULT_RISK_CONFIG, createdAt: NOW - 3 });
+    await store.saveApproval({ proposalId: p.id, wallet: "0.0.5005", payloadHash: p.payloadHash, approvedAt: NOW - 3 });
+    await store.saveExecution({ proposalId: p.id, txId: "0.0.5005@1.2", status: "confirmed", receipt: { ok: true }, explorerUrl: "https://x", submittedAt: NOW - 2, confirmedAt: NOW });
+
+    const r = (await store.replay(d.id))!;
+    expect(hashPayload(r.decision.inputs)).toBe(d.inputsHash); // jsonb reorders keys; canonical hashing doesn't care
+    expect(r.risks.map((x) => x.phase)).toEqual(["propose", "approve"]);
+    expect(r.proposals).toEqual([p]);
+    expect(r.approvals).toEqual([{ proposalId: p.id, wallet: "0.0.5005", payloadHash: p.payloadHash, approvedAt: NOW - 3 }]);
+    expect(r.executions[0]).toMatchObject({ status: "confirmed", confirmedAt: NOW, receipt: { ok: true } });
+    expect(await store.replay(randomUUID())).toBeNull();
   });
 });

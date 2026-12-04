@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import type { PortfolioState } from "@tradynt/risk";
-import type { ApprovalRecord, DecisionRecord, ExecutionRecord, ProposalRecord, RiskRecord, Store } from "./store";
+import type { ApprovalRecord, DecisionRecord, ExecutionRecord, ProposalRecord, ReplayBundle, RiskRecord, Store } from "./store";
 
 // Postgres-backed Store (Supabase in production). Talks plain SQL through a minimal `Db`,
 // so the same code runs against Supabase (postgres driver) and PGlite in tests.
@@ -111,19 +111,40 @@ export class PgStore implements Store {
       [e.proposalId, e.txId, e.status, JSON.stringify(e.receipt ?? null), e.explorerUrl, e.submittedAt, e.confirmedAt]);
   }
 
-  async listDecisions(agentId?: string, limit = 50) {
+  async replay(decisionId: string): Promise<ReplayBundle | null> {
+    const [decision] = await this.decisionsWhere(`id = $1`, [decisionId], 1);
+    if (!decision) return null;
+    const proposals = (await this.db.query<ProposalRow>(`select ${PROPOSAL_COLS} from proposals where decision_id = $1 order by created_at`, [decisionId])).map(toProposal);
+    const ids = proposals.map((p) => p.id);
+    const approvals = ids.length === 0 ? [] : (await this.db.query<{ proposal_id: string; wallet: string; payload_hash: string; approved_at: string | number }>(
+      `select proposal_id, wallet, payload_hash, extract(epoch from approved_at)::bigint as approved_at from approvals where proposal_id = any($1::uuid[])`, [ids]))
+      .map((r) => ({ proposalId: r.proposal_id, wallet: r.wallet, payloadHash: r.payload_hash, approvedAt: Number(r.approved_at) }));
+    const executions = ids.length === 0 ? [] : (await this.db.query<{
+      proposal_id: string; tx_id: string; status: ExecutionRecord["status"]; receipt: unknown; explorer_url: string | null;
+      submitted_at: string | number; confirmed_at: string | number | null;
+    }>(
+      `select proposal_id, tx_id, status, receipt, explorer_url, extract(epoch from submitted_at)::bigint as submitted_at,
+              extract(epoch from confirmed_at)::bigint as confirmed_at from executions where proposal_id = any($1::uuid[])`, [ids]))
+      .map((r) => ({ proposalId: r.proposal_id, txId: r.tx_id, status: r.status, receipt: r.receipt, explorerUrl: r.explorer_url,
+        submittedAt: Number(r.submitted_at), confirmedAt: r.confirmed_at === null ? null : Number(r.confirmed_at) }));
+    return { decision, risks: await this.riskChecks(decisionId), proposals, approvals, executions };
+  }
+
+  private async decisionsWhere(where: string, params: unknown[], limit: number): Promise<DecisionRecord[]> {
     const rows = await this.db.query<{
       id: string; agent_id: string; action: string; confidence: number | null; subject: string; inputs: unknown;
       inputs_hash: string; analysis: unknown; model: string | null; created_at: string | number;
     }>(
       `select id, agent_id, action, confidence, subject, inputs, inputs_hash, analysis, model, extract(epoch from created_at)::bigint as created_at
-       from decisions where ($1::text is null or agent_id = $1) order by created_at desc limit $2`,
-      [agentId ?? null, limit],
-    );
+       from decisions where ${where} order by created_at desc limit ${Math.floor(limit)}`, params);
     return rows.map((r) => ({
       id: r.id, agentId: r.agent_id, action: r.action, confidence: num(r.confidence), subject: r.subject, inputs: r.inputs,
       inputsHash: r.inputs_hash, analysis: r.analysis, model: r.model, createdAt: Number(r.created_at),
     }));
+  }
+
+  async listDecisions(agentId?: string, limit = 50) {
+    return this.decisionsWhere(`($1::text is null or agent_id = $1)`, [agentId ?? null], limit);
   }
 
   async portfolioState(agentId: string, live: { valueUsd: number; exposureUsd: number }): Promise<PortfolioState> {

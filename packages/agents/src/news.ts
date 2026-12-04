@@ -8,6 +8,7 @@ import {
   BINARY_MARKET_ABI, buildMarketBuy, collateralOf, buildUsdcApprove, listMarkets, quoteMarketBuy, usdcState,
   type OnchainMarket, type UnsignedEvmCall,
 } from "@tradynt/execution";
+import { hashPayload } from "@tradynt/audit";
 import type { ProposalRecord, Store } from "./store";
 import { allocationCapUsd } from "./momentum";
 
@@ -148,7 +149,7 @@ export async function estimateAndPropose(p: {
   };
   await store.saveDecision({
     id: decisionId, agentId: NEWS_AGENT.id, action: decision.action, confidence: analysis?.confidence ?? null,
-    subject: market.question, inputs, inputsHash: sha256(JSON.stringify(inputs)), analysis: { estimate: analysis, decision: decision.reasons },
+    subject: market.question, inputs, inputsHash: hashPayload(inputs), analysis: { estimate: analysis, decision: decision.reasons },
     model: r.model, createdAt: now(),
   });
   if (decision.action === "HOLD" || !decision.edge) {

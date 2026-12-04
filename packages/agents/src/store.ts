@@ -40,6 +40,15 @@ export type ExecutionRecord = {
   explorerUrl: string | null; submittedAt: number; confirmedAt: number | null;
 };
 
+/** Everything recorded for one decision, in order, for Decision Replay. */
+export type ReplayBundle = {
+  decision: DecisionRecord;
+  risks: RiskRecord[];
+  proposals: ProposalRecord[];
+  approvals: ApprovalRecord[];
+  executions: ExecutionRecord[];
+};
+
 export interface Store {
   saveDecision(d: DecisionRecord): Promise<void>;
   saveRisk(r: RiskRecord): Promise<void>;

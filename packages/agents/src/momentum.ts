@@ -9,6 +9,7 @@ import {
   buildHbarToTokenSwap, buildTokenAllowance, buildTokenToHbarSwap, getHbarUsd, getHederaBalances, getTokenAllowance,
   isTokenAssociated, minOut, quoteExactInput, SAUCER_TESTNET, type UnsignedHederaTx,
 } from "@tradynt/execution";
+import { hashPayload } from "@tradynt/audit";
 import type { ProposalRecord, Store } from "./store";
 
 export const MOMENTUM_AGENT = { id: "momentum", ens: "momentum.tradynt.eth" } as const;
@@ -63,7 +64,7 @@ export async function tickMomentum(ctx: {
   const series = await getMainnetCandles(HEDERA_MAINNET_DATA.tokens.SAUCE.id, "HOUR", 6 * 86400);
   const snapshot = analyzeMomentum(series.candles);
   const inputs = { pair: "SAUCE/HBAR", fetchedAt: series.fetchedAt, lastCandleTs: series.lastCandleTs, liquidityUsd: series.liquidityUsd, snapshot };
-  const inputsHash = sha256(JSON.stringify(inputs));
+  const inputsHash = hashPayload(inputs); // canonical JSON: survives the jsonb round trip for replay
 
   // 2. LLM interpretation (can only lower conviction)
   let analysis: MomentumAnalysis | null = null;
