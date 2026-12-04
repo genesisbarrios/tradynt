@@ -3,13 +3,18 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.9",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -b --pretty",
     "spike": "tsx --env-file=.env"
   },
   "dependencies": {
+    "@hiero-ledger/sdk": "^2.91.0",
+    "@tradynt/audit": "workspace:*",
+    "@tradynt/execution": "workspace:*",
     "@tradynt/market-data": "workspace:*",
     "@tradynt/risk": "workspace:*",
     "@tradynt/shared": "workspace:*",
