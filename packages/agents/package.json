@@ -16,6 +16,10 @@
     "@tradynt/risk": "workspace:*",
     "@tradynt/shared": "workspace:*",
     "@tradynt/strategy": "workspace:*",
+    "postgres": "^4.2.0",
     "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
   }
 }

@@ -1,0 +1,86 @@
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_RISK_CONFIG } from "@tradynt/risk";
+import { PgStore, type Db } from "./pgStore";
+import type { ProposalRecord } from "./store";
+
+// Runs the real migration in an in-process Postgres (PGlite) and exercises PgStore against it.
+const MIGRATION = readFileSync(new URL("../../../supabase/migrations/0001_init.sql", import.meta.url), "utf8");
+const NOW = 1_796_400_000; // fixed clock
+
+let pg: PGlite;
+let store: PgStore;
+
+beforeEach(async () => {
+  pg = new PGlite();
+  await pg.exec(MIGRATION);
+  const db: Db = { query: async (text, params) => (await pg.query(text, params as unknown[])).rows as never };
+  store = new PgStore(db, () => NOW);
+});
+
+const decision = (id = randomUUID()) => ({
+  id, agentId: "momentum", action: "BUY", confidence: 80, subject: "SAUCE/HBAR",
+  inputs: { a: 1 }, inputsHash: "h", analysis: { x: "y" }, model: "stub", createdAt: NOW - 10,
+});
+const proposal = (decisionId: string, over: Partial<ProposalRecord> = {}): ProposalRecord => ({
+  id: randomUUID(), decisionId, agentId: "momentum", chain: "hedera-testnet", venue: "saucerswap-v2",
+  summary: { side: "BUY", asset: "0.0.1183558" }, txPayload: "[]", payloadHash: "abc", quote: { q: 1 },
+  quotedAt: NOW - 5, status: "pending_approval", expiresAt: NOW + 120, createdAt: NOW - 5, ...over,
+});
+
+describe("PgStore against the real migration", () => {
+  it("round-trips decisions, risk checks and proposals", async () => {
+    const d = decision();
+    await store.saveDecision(d);
+    await store.saveRisk({ decisionId: d.id, phase: "propose", pass: true, checks: [{ name: "x", pass: true, detail: "ok" }], config: DEFAULT_RISK_CONFIG, createdAt: NOW });
+    const p = proposal(d.id);
+    await store.saveProposal(p);
+
+    expect(await store.listDecisions("momentum")).toEqual([d]);
+    expect(await store.listProposals({ status: "pending_approval" })).toEqual([p]);
+    expect(await store.getProposal(p.id)).toEqual(p);
+
+    await store.saveProposal({ ...p, status: "confirmed" }); // status update only
+    expect((await store.getProposal(p.id))?.status).toBe("confirmed");
+    expect(await store.listProposals({ status: "pending_approval" })).toEqual([]);
+  });
+
+  it("portfolio state: day-start baseline, trades today, duplicates, loss streak", async () => {
+    const d = decision();
+    await store.saveDecision(d);
+    await store.saveProposal(proposal(d.id, { status: "confirmed" }));
+
+    const s1 = await store.portfolioState("momentum", { valueUsd: 100, exposureUsd: 10 });
+    expect(s1.dayStartValueUsd).toBe(100);
+    expect(s1.tradesToday).toBe(1);
+    expect(s1.recentProposals).toEqual([{ agentId: "momentum", asset: "0.0.1183558", side: "BUY", createdAt: NOW - 5 }]);
+    // Baseline stays at the first snapshot of the day.
+    expect((await store.portfolioState("momentum", { valueUsd: 90, exposureUsd: 10 })).dayStartValueUsd).toBe(100);
+
+    for (const [pnl, ago] of [[5, 300], [-1, 200], [-2, 100]] as const) {
+      await pg.query(
+        `insert into positions (agent_id, chain, asset, side, size, entry_price, cost_usd, status, realized_pnl_usd, closed_at)
+         values ('momentum', 'hedera-testnet', 'x', 'LONG', 1, 1, 1, 'closed', $1, to_timestamp($2))`, [pnl, NOW - ago]);
+    }
+    const s2 = await store.portfolioState("momentum", { valueUsd: 90, exposureUsd: 10 });
+    expect(s2.consecutiveLosses).toBe(2);
+    expect(s2.lastLossAt).toBe(NOW - 100);
+  });
+
+  it("kill switch reads the seeded row and fails closed without it", async () => {
+    expect(await store.killSwitchActive()).toBe(false);
+    await store.setKillSwitch(true, "test");
+    expect(await store.killSwitchActive()).toBe(true);
+    await pg.query("delete from kill_switch");
+    expect(await store.killSwitchActive()).toBe(true);
+  });
+
+  it("seen keys", async () => {
+    expect(await store.hasSeen("news:a")).toBe(false);
+    await store.markSeen("news:a");
+    await store.markSeen("news:a");
+    expect(await store.hasSeen("news:a")).toBe(true);
+  });
+});

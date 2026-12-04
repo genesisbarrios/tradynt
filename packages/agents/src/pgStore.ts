@@ -1,0 +1,165 @@
+import postgres from "postgres";
+import type { PortfolioState } from "@tradynt/risk";
+import type { DecisionRecord, ProposalRecord, RiskRecord, Store } from "./store";
+
+// Postgres-backed Store (Supabase in production). Talks plain SQL through a minimal `Db`,
+// so the same code runs against Supabase (postgres driver) and PGlite in tests.
+// Tables: supabase/migrations/0001_init.sql. Times in the API are unix seconds.
+
+export interface Db {
+  query<T = Record<string, unknown>>(text: string, params?: unknown[]): Promise<T[]>;
+  close?(): Promise<void>;
+}
+
+/**
+ * Supabase connection string (Project Settings -> Database). With the transaction pooler (port 6543)
+ * prepared statements must be off, which is the default here.
+ */
+export function postgresDb(url = process.env.DATABASE_URL): Db {
+  if (!url) throw new Error("DATABASE_URL missing");
+  const sql = postgres(url, { prepare: false, max: 5, idle_timeout: 20 });
+  return {
+    query: async <T,>(text: string, params: unknown[] = []) => (await sql.unsafe(text, params as never[])) as unknown as T[],
+    close: () => sql.end(),
+  };
+}
+
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+const json = (v: unknown) => JSON.stringify(v ?? null);
+const dayStart = (now: number) => now - (now % 86400);
+
+type ProposalRow = {
+  id: string; decision_id: string; agent_id: string; chain: ProposalRecord["chain"]; venue: string; summary: Record<string, string>;
+  tx_payload: string; payload_hash: string; quote: unknown; quoted_at: string | number; status: ProposalRecord["status"];
+  expires_at: string | number; created_at: string | number;
+};
+const toProposal = (r: ProposalRow): ProposalRecord => ({
+  id: r.id, decisionId: r.decision_id, agentId: r.agent_id, chain: r.chain, venue: r.venue, summary: r.summary,
+  txPayload: r.tx_payload, payloadHash: r.payload_hash, quote: r.quote, quotedAt: Number(r.quoted_at), status: r.status,
+  expiresAt: Number(r.expires_at), createdAt: Number(r.created_at),
+});
+const PROPOSAL_COLS = `id, decision_id, agent_id, chain, venue, summary, tx_payload, payload_hash, quote,
+  extract(epoch from quoted_at)::bigint as quoted_at, status,
+  extract(epoch from expires_at)::bigint as expires_at, extract(epoch from created_at)::bigint as created_at`;
+
+export class PgStore implements Store {
+  constructor(private db: Db, private clock: () => number = () => Math.floor(Date.now() / 1000)) {}
+
+  async saveDecision(d: DecisionRecord) {
+    await this.db.query(
+      `insert into decisions (id, agent_id, action, confidence, subject, inputs, inputs_hash, analysis, model, created_at)
+       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, to_timestamp($10))`,
+      [d.id, d.agentId, d.action, d.confidence, d.subject, json(d.inputs), d.inputsHash, json(d.analysis), d.model, d.createdAt],
+    );
+  }
+
+  async saveRisk(r: RiskRecord) {
+    await this.db.query(
+      `insert into risk_checks (decision_id, phase, pass, checks, config, created_at) values ($1, $2, $3, $4::jsonb, $5::jsonb, to_timestamp($6))`,
+      [r.decisionId, r.phase, r.pass, json(r.checks), json(r.config), r.createdAt],
+    );
+  }
+
+  async saveProposal(p: ProposalRecord) {
+    await this.db.query(
+      `insert into proposals (id, decision_id, agent_id, chain, venue, summary, tx_payload, payload_hash, quote, quoted_at, status, expires_at, created_at)
+       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, to_timestamp($10), $11, to_timestamp($12), to_timestamp($13))
+       on conflict (id) do update set status = excluded.status`,
+      [p.id, p.decisionId, p.agentId, p.chain, p.venue, json(p.summary), p.txPayload, p.payloadHash, json(p.quote), p.quotedAt, p.status, p.expiresAt, p.createdAt],
+    );
+  }
+
+  async listProposals(f: { status?: ProposalRecord["status"]; agentId?: string } = {}) {
+    const rows = await this.db.query<ProposalRow>(
+      `select ${PROPOSAL_COLS} from proposals
+       where ($1::text is null or status = $1) and ($2::text is null or agent_id = $2)
+       order by created_at desc limit 200`,
+      [f.status ?? null, f.agentId ?? null],
+    );
+    return rows.map(toProposal);
+  }
+
+  async getProposal(id: string): Promise<ProposalRecord | null> {
+    const [r] = await this.db.query<ProposalRow>(`select ${PROPOSAL_COLS} from proposals where id = $1`, [id]);
+    return r ? toProposal(r) : null;
+  }
+
+  async listDecisions(agentId?: string, limit = 50) {
+    const rows = await this.db.query<{
+      id: string; agent_id: string; action: string; confidence: number | null; subject: string; inputs: unknown;
+      inputs_hash: string; analysis: unknown; model: string | null; created_at: string | number;
+    }>(
+      `select id, agent_id, action, confidence, subject, inputs, inputs_hash, analysis, model, extract(epoch from created_at)::bigint as created_at
+       from decisions where ($1::text is null or agent_id = $1) order by created_at desc limit $2`,
+      [agentId ?? null, limit],
+    );
+    return rows.map((r) => ({
+      id: r.id, agentId: r.agent_id, action: r.action, confidence: num(r.confidence), subject: r.subject, inputs: r.inputs,
+      inputsHash: r.inputs_hash, analysis: r.analysis, model: r.model, createdAt: Number(r.created_at),
+    }));
+  }
+
+  async portfolioState(agentId: string, live: { valueUsd: number; exposureUsd: number }): Promise<PortfolioState> {
+    const now = this.clock();
+    const start = dayStart(now);
+    const wallet = `agent:${agentId}`;
+
+    // First snapshot of the UTC day is the drawdown baseline; record one if there is none yet.
+    let [snap] = await this.db.query<{ value_usd: string }>(
+      `select value_usd from portfolio_snapshots where wallet = $1 and ts >= to_timestamp($2) order by ts asc limit 1`, [wallet, start]);
+    if (!snap) {
+      await this.db.query(`insert into portfolio_snapshots (wallet, chain, value_usd, exposure_usd, ts) values ($1, 'all', $2, $3, to_timestamp($4))`,
+        [wallet, live.valueUsd, live.exposureUsd, now]);
+      snap = { value_usd: String(live.valueUsd) };
+    }
+
+    const [trades] = await this.db.query<{ n: string }>(
+      `select count(*) as n from proposals where agent_id = $1 and status = 'confirmed' and created_at >= to_timestamp($2)`, [agentId, start]);
+
+    // Consecutive losses = closed positions with negative P&L, newest first, until the first non-loss.
+    const closed = await this.db.query<{ pnl: string; closed_at: string | number }>(
+      `select realized_pnl_usd as pnl, extract(epoch from closed_at)::bigint as closed_at from positions
+       where agent_id = $1 and status in ('closed', 'resolved') and realized_pnl_usd is not null and closed_at is not null
+       order by closed_at desc limit 20`, [agentId]);
+    let consecutiveLosses = 0;
+    for (const c of closed) { if (Number(c.pnl) < 0) consecutiveLosses++; else break; }
+    const lastLossAt = consecutiveLosses > 0 ? Number(closed[0]!.closed_at) : null;
+
+    const recent = await this.db.query<{ agent_id: string; asset: string | null; side: string | null; created_at: string | number }>(
+      `select agent_id, coalesce(summary->>'asset', summary->>'receiveToken', summary->>'market') as asset, summary->>'side' as side,
+              extract(epoch from created_at)::bigint as created_at
+       from proposals where agent_id = $1 and created_at >= to_timestamp($2) order by created_at desc`, [agentId, now - 86400]);
+
+    return {
+      valueUsd: live.valueUsd,
+      exposureUsd: live.exposureUsd,
+      dayStartValueUsd: Number(snap.value_usd),
+      tradesToday: Number(trades?.n ?? 0),
+      consecutiveLosses,
+      lastLossAt,
+      recentProposals: recent.map((r) => ({ agentId: r.agent_id, asset: r.asset ?? "", side: r.side ?? "", createdAt: Number(r.created_at) })),
+    };
+  }
+
+  /** Fails closed: a missing row or a read error counts as stopped. */
+  async killSwitchActive() {
+    try {
+      const [r] = await this.db.query<{ active: boolean }>(`select active from kill_switch where id = 1`);
+      return r ? r.active : true;
+    } catch {
+      return true;
+    }
+  }
+
+  async setKillSwitch(active: boolean, reason: string | null) {
+    await this.db.query(`update kill_switch set active = $1, reason = $2, updated_at = now() where id = 1`, [active, reason]);
+  }
+
+  async hasSeen(key: string) {
+    return (await this.db.query(`select 1 from seen_keys where key = $1`, [key])).length > 0;
+  }
+
+  async markSeen(key: string) {
+    await this.db.query(`insert into seen_keys (key) values ($1) on conflict do nothing`, [key]);
+  }
+}

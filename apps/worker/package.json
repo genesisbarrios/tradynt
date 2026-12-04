@@ -1,0 +1,18 @@
+{
+  "name": "@tradynt/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "dev": "tsx --env-file=../../.env src/index.ts",
+    "once": "tsx --env-file=../../.env src/index.ts --once"
+  },
+  "dependencies": {
+    "@tradynt/agents": "workspace:*",
+    "@tradynt/execution": "workspace:*",
+    "@tradynt/llm": "workspace:*",
+    "tsx": "^4",
+    "viem": "^2.58.10"
+  }
+}

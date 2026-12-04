@@ -1,7 +1,6 @@
 -- Tradynt initial schema. Run in the Supabase SQL editor (or `supabase db push`).
 -- The web app reads through API routes with the service role; RLS is on with no public policies.
 
-create extension if not exists pgcrypto;
 
 -- ── Agents & ENS identity ────────────────────────────────────────────────
 create table agents (
@@ -217,6 +216,12 @@ create table audit_events (
   created_at timestamptz not null default now()
 );
 create index on audit_events (ref_id);
+
+-- Inputs already analyzed (e.g. 'news:<url>'), so each headline costs at most one LLM pass.
+create table seen_keys (
+  key text primary key,
+  seen_at timestamptz not null default now()
+);
 
 -- ── Risk configuration ───────────────────────────────────────────────────
 create table risk_config (

@@ -1,0 +1,113 @@
+// Tradynt worker (Railway): runs the agents on a schedule. It never signs trades; every
+// passing trade is stored as an unsigned proposal for the user to approve in the web app.
+//
+// Env (all optional; missing pieces disable the matching agent instead of crashing):
+//   DATABASE_URL            Supabase Postgres connection string (else in-memory, for local runs)
+//   ANTHROPIC_API_KEY       Claude; without it no trades pass the confidence check
+//   HEDERA_USER_ACCOUNT_ID  user's HashPack account (0.0.x)           -> Momentum Trader
+//   SEPOLIA_RPC_URL, BINARY_MARKET_ADDRESS, SEPOLIA_USER_ADDRESS        -> News Trader
+//   MOMENTUM_INTERVAL_SEC (300), NEWS_INTERVAL_SEC (600)
+// Flags: --once runs each enabled agent one time and exits.
+import { isAddress, type Address } from "viem";
+import { MemoryStore, PgStore, postgresDb, tickMomentum, tickNews, type Store } from "@tradynt/agents";
+import { ClaudeAnalyst, type Analyst } from "@tradynt/llm";
+import { sepoliaClient } from "@tradynt/execution";
+
+const env = process.env;
+const once = process.argv.includes("--once");
+const log = (agent: string, msg: string, extra?: unknown) =>
+  console.log(JSON.stringify({ t: new Date().toISOString(), agent, msg, ...(extra ? { extra } : {}) }));
+
+const db = env.DATABASE_URL ? postgresDb(env.DATABASE_URL) : null;
+const store: Store = db ? new PgStore(db) : new MemoryStore();
+if (!db) log("worker", "DATABASE_URL not set: using in-memory store (proposals are not visible to the web app)");
+
+const analyst: Analyst | null = env.ANTHROPIC_API_KEY ? new ClaudeAnalyst() : null;
+if (!analyst) log("worker", "ANTHROPIC_API_KEY not set: agents record signals but cannot pass the confidence check");
+
+type Job = { name: string; intervalSec: number; run: () => Promise<unknown> };
+const jobs: Job[] = [];
+
+const hederaUser = env.HEDERA_USER_ACCOUNT_ID;
+if (hederaUser && /^0\.0\.\d+$/.test(hederaUser)) {
+  jobs.push({
+    name: "momentum",
+    intervalSec: Number(env.MOMENTUM_INTERVAL_SEC ?? 300),
+    run: async () => {
+      const r = await tickMomentum({ store, analyst, userAccountId: hederaUser });
+      return {
+        decisionId: r.decisionId, signal: r.snapshot?.signal ?? null, regime: r.snapshot?.regime ?? null, action: r.action,
+        analysisError: r.analysisError, riskPass: r.risk?.pass ?? null, failed: r.risk?.checks.filter((c) => !c.pass).map((c) => c.name),
+        proposal: r.proposal?.id ?? null, notes: r.notes,
+      };
+    },
+  });
+} else {
+  log("momentum", "disabled: HEDERA_USER_ACCOUNT_ID must be a Hedera account id like 0.0.12345");
+}
+
+const market = env.BINARY_MARKET_ADDRESS;
+const sepoliaUser = env.SEPOLIA_USER_ADDRESS;
+if (env.SEPOLIA_RPC_URL && market && isAddress(market) && sepoliaUser && isAddress(sepoliaUser)) {
+  const client = sepoliaClient(env.SEPOLIA_RPC_URL);
+  jobs.push({
+    name: "news",
+    intervalSec: Number(env.NEWS_INTERVAL_SEC ?? 600),
+    run: async () => {
+      const r = await tickNews({ store, analyst, client, marketAddress: market as Address, userAddress: sepoliaUser as Address });
+      return {
+        headlines: r.headlinesConsidered, llmCalls: r.llmCalls, notes: r.notes,
+        estimates: r.estimates.map((e) => ({
+          market: e.market.id, action: e.action, riskPass: e.risk?.pass ?? null, proposal: e.proposal?.id ?? null, error: e.analysisError,
+        })),
+      };
+    },
+  });
+} else {
+  log("news", "disabled: needs SEPOLIA_RPC_URL, BINARY_MARKET_ADDRESS and SEPOLIA_USER_ADDRESS");
+}
+
+// One run per job at a time; a slow tick delays the next instead of overlapping.
+let stopping = false;
+const timers: NodeJS.Timeout[] = [];
+
+async function runJob(j: Job) {
+  const started = Date.now();
+  try {
+    const out = await j.run();
+    log(j.name, "tick", { ms: Date.now() - started, ...((out as object) ?? {}) });
+  } catch (e) {
+    log(j.name, "tick failed", { ms: Date.now() - started, error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+function schedule(j: Job) {
+  const loop = async () => {
+    if (stopping) return;
+    await runJob(j);
+    if (!stopping) timers.push(setTimeout(loop, j.intervalSec * 1000));
+  };
+  void loop();
+}
+
+async function shutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  log("worker", `stopping (${signal})`);
+  timers.forEach(clearTimeout);
+  await db?.close?.();
+  process.exit(0);
+}
+
+if (jobs.length === 0) log("worker", "no agents enabled; set the env vars above");
+
+if (once) {
+  for (const j of jobs) await runJob(j);
+  await db?.close?.();
+} else {
+  log("worker", "started", { jobs: jobs.map((j) => `${j.name}/${j.intervalSec}s`) });
+  for (const j of jobs) schedule(j);
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  if (jobs.length === 0) setInterval(() => {}, 1 << 30); // stay up so Railway doesn't crash-loop
+}
