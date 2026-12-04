@@ -33,6 +33,12 @@ importers:
         specifier: workspace:*
         version: link:packages/strategy
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.1
+        version: 0.6.1
+      '@electric-sql/pglite-socket':
+        specifier: ^0.3.1
+        version: 0.3.1(@electric-sql/pglite-age@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_hashids@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_ivm@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_textsearch@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_uuidv7@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pgtap@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pgvector@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite@0.6.1)
       '@types/node':
         specifier: ^22
         version: 22.20.7
@@ -48,6 +54,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@tradynt/agents':
+        specifier: workspace:*
+        version: link:../../packages/agents
       '@tradynt/execution':
         specifier: workspace:*
         version: link:../../packages/execution
@@ -78,6 +87,9 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
+      server-only:
+        specifier: ^0.0.1
+        version: 0.0.1
     devDependencies:
       '@tailwindcss/turbopack':
         specifier: 4.3.3
@@ -386,6 +398,54 @@ packages:
   '@cto.af/wtf8@1.0.1':
     resolution: {integrity: sha512-kl6pH/D6SOCqArCVBcx7E45urbzBAPNr4xkMMaRAjrFSeI3y/s2+x78x5H0/UNr6F4GCgdxooTutPCNRymVzMg==}
     engines: {node: '>=22'}
+
+  '@electric-sql/pglite-age@0.1.1':
+    resolution: {integrity: sha512-Atxqgop0vWLYw/K5rtHXKg8oKiPpNbe0PzNYD8Tk23BOyo9hVIgYRDMmeI2SJRZBO3KWS/Sx2ueW2Yvwn3yKFg==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_hashids@0.1.1':
+    resolution: {integrity: sha512-g5SyNkQbyYaAHuzsb4jlZJloxnTCHu+0jeb4wcPvI7zxUDkWz3vJ/S6aF4cSLl4TXESA9wh0sUVk61tBPhPuFg==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_ivm@0.1.1':
+    resolution: {integrity: sha512-mFFrd4dytfgdzoLEHxQojpaht3fitGUV85abPP7RExHkll8IY5MgmRcc/ZTSHnsq4BpirJblMdU/0eLO4Mhlkw==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_textsearch@0.1.1':
+    resolution: {integrity: sha512-fRmDvk1lOFbGfpNsbnqLUvisw+Ee9aQnRZxA4kuy0uYrGpV9nVJXlWKImW+mtnEOk9dIKm6pVi2s5YemEl8TzQ==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_uuidv7@0.1.1':
+    resolution: {integrity: sha512-OBHodg1yCzhw/zsC7ZbdmX/e0+vERbkTIhl/JAIme+KrKH2j40sp0tD/4weYUepQ8HQGaujee8Mg33heMnvPJA==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pgtap@0.1.1':
+    resolution: {integrity: sha512-RSUMvvgUP6LlsGvoja/HR2YeZbZ+HP2C3pASBMpV3wZayBonSPxCGOmHY9bx14SYswWp40Y+eJRrVdE+XZEZmQ==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pgvector@0.1.1':
+    resolution: {integrity: sha512-9TbcAjBrasPAR1mt80CSZPtFR4aBzfh8SHsCPOF3BHdl9DwSssn8zlZBi0ZfYpO9ExWOsGeqPKh5vjn2a6yeAg==}
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-socket@0.3.1':
+    resolution: {integrity: sha512-DxqHbwPHe8oxgRtOe23YfIDj9o5BtVyO4lYwwRtzyUjAdHh3K+vBmUaFZITFY+zcmrGV0mYrpoD8DbZasKoe0w==}
+    hasBin: true
+    peerDependencies:
+      '@electric-sql/pglite': 0.6.1
+      '@electric-sql/pglite-age': 0.1.1
+      '@electric-sql/pglite-pg_hashids': 0.1.1
+      '@electric-sql/pglite-pg_ivm': 0.1.1
+      '@electric-sql/pglite-pg_textsearch': 0.1.1
+      '@electric-sql/pglite-pg_uuidv7': 0.1.1
+      '@electric-sql/pglite-pgtap': 0.1.1
+      '@electric-sql/pglite-pgvector': 0.1.1
 
   '@electric-sql/pglite@0.6.1':
     resolution: {integrity: sha512-vdKk6mgzw8uqouCyPa20eNhPafF1OI5LXTvdWBj2plJhDHT2j5ohDdVdZUClJrWwU5MZZB018z68qZec/JmjRw==}
@@ -3150,6 +3210,9 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  server-only@0.0.1:
+    resolution: {integrity: sha512-qepMx2JxAa5jjfzxG79yPPq+8BuFToHd1hm7kI+Z4zAq1ftQiP7HcxMhDDItrbtwVeLg/cY2JnKnrcFkmiswNA==}
+
   set-function-length@1.2.2:
     resolution: {integrity: sha512-pgRc4hJ4/sNjWCSS9AmnS40x3bNMDTknHgL5UaMBTMyJnU90EgWh1Rz+MC9eFu4BuN/UwZjKQuY/1v3rM7HMfg==}
     engines: {node: '>= 0.4'}
@@ -3770,6 +3833,45 @@ snapshots:
       keyv: 5.6.0
 
   '@cto.af/wtf8@1.0.1': {}
+
+  '@electric-sql/pglite-age@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_hashids@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_ivm@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_textsearch@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pg_uuidv7@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pgtap@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-pgvector@0.1.1(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+
+  '@electric-sql/pglite-socket@0.3.1(@electric-sql/pglite-age@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_hashids@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_ivm@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_textsearch@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pg_uuidv7@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pgtap@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite-pgvector@0.1.1(@electric-sql/pglite@0.6.1))(@electric-sql/pglite@0.6.1)':
+    dependencies:
+      '@electric-sql/pglite': 0.6.1
+      '@electric-sql/pglite-age': 0.1.1(@electric-sql/pglite@0.6.1)
+      '@electric-sql/pglite-pg_hashids': 0.1.1(@electric-sql/pglite@0.6.1)
+      '@electric-sql/pglite-pg_ivm': 0.1.1(@electric-sql/pglite@0.6.1)
+      '@electric-sql/pglite-pg_textsearch': 0.1.1(@electric-sql/pglite@0.6.1)
+      '@electric-sql/pglite-pg_uuidv7': 0.1.1(@electric-sql/pglite@0.6.1)
+      '@electric-sql/pglite-pgtap': 0.1.1(@electric-sql/pglite@0.6.1)
+      '@electric-sql/pglite-pgvector': 0.1.1(@electric-sql/pglite@0.6.1)
 
   '@electric-sql/pglite@0.6.1': {}
 
@@ -6556,6 +6658,8 @@ snapshots:
   semver@6.3.2: {}
 
   semver@7.8.6: {}
+
+  server-only@0.0.1: {}
 
   set-function-length@1.2.2:
     dependencies:

@@ -39,7 +39,13 @@ describe("PgStore against the real migration", () => {
     await store.saveProposal(p);
 
     expect(await store.listDecisions("momentum")).toEqual([d]);
+    expect((await store.riskChecks(d.id)).map((r) => [r.phase, r.pass, r.checks[0]!.name])).toEqual([["propose", true, "x"]]);
     expect(await store.listProposals({ status: "pending_approval" })).toEqual([p]);
+    // jsonb columns hold objects, not double-encoded strings
+    const types = await pg.query<{ s: string; i: string; c: string }>(
+      `select jsonb_typeof(p.summary) s, jsonb_typeof(d.inputs) i, jsonb_typeof(r.checks) c
+       from proposals p join decisions d on d.id = p.decision_id join risk_checks r on r.decision_id = d.id`);
+    expect(types.rows[0]).toEqual({ s: "object", i: "object", c: "array" });
     expect(await store.getProposal(p.id)).toEqual(p);
 
     await store.saveProposal({ ...p, status: "confirmed" }); // status update only

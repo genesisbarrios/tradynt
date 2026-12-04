@@ -48,14 +48,14 @@ export class PgStore implements Store {
   async saveDecision(d: DecisionRecord) {
     await this.db.query(
       `insert into decisions (id, agent_id, action, confidence, subject, inputs, inputs_hash, analysis, model, created_at)
-       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, to_timestamp($10))`,
+       values ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8::text::jsonb, $9, to_timestamp($10))`,
       [d.id, d.agentId, d.action, d.confidence, d.subject, json(d.inputs), d.inputsHash, json(d.analysis), d.model, d.createdAt],
     );
   }
 
   async saveRisk(r: RiskRecord) {
     await this.db.query(
-      `insert into risk_checks (decision_id, phase, pass, checks, config, created_at) values ($1, $2, $3, $4::jsonb, $5::jsonb, to_timestamp($6))`,
+      `insert into risk_checks (decision_id, phase, pass, checks, config, created_at) values ($1, $2, $3, $4::text::jsonb, $5::text::jsonb, to_timestamp($6))`,
       [r.decisionId, r.phase, r.pass, json(r.checks), json(r.config), r.createdAt],
     );
   }
@@ -63,7 +63,7 @@ export class PgStore implements Store {
   async saveProposal(p: ProposalRecord) {
     await this.db.query(
       `insert into proposals (id, decision_id, agent_id, chain, venue, summary, tx_payload, payload_hash, quote, quoted_at, status, expires_at, created_at)
-       values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, to_timestamp($10), $11, to_timestamp($12), to_timestamp($13))
+       values ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9::text::jsonb, to_timestamp($10), $11, to_timestamp($12), to_timestamp($13))
        on conflict (id) do update set status = excluded.status`,
       [p.id, p.decisionId, p.agentId, p.chain, p.venue, json(p.summary), p.txPayload, p.payloadHash, json(p.quote), p.quotedAt, p.status, p.expiresAt, p.createdAt],
     );
@@ -82,6 +82,13 @@ export class PgStore implements Store {
   async getProposal(id: string): Promise<ProposalRecord | null> {
     const [r] = await this.db.query<ProposalRow>(`select ${PROPOSAL_COLS} from proposals where id = $1`, [id]);
     return r ? toProposal(r) : null;
+  }
+
+  async riskChecks(decisionId: string): Promise<RiskRecord[]> {
+    const rows = await this.db.query<{ phase: RiskRecord["phase"]; pass: boolean; checks: RiskRecord["checks"]; config: RiskRecord["config"]; created_at: string | number }>(
+      `select phase, pass, checks, config, extract(epoch from created_at)::bigint as created_at from risk_checks where decision_id = $1 order by created_at asc, id asc`,
+      [decisionId]);
+    return rows.map((r) => ({ decisionId, phase: r.phase, pass: r.pass, checks: r.checks, config: r.config, createdAt: Number(r.created_at) }));
   }
 
   async listDecisions(agentId?: string, limit = 50) {

@@ -7,7 +7,7 @@ import { HEDERA_TESTNET } from "@tradynt/shared";
 // SaucerSwap V2 on Hedera testnet. Builds UNSIGNED transactions only; the user's wallet signs.
 // Function signatures from docs.saucerswap.finance (V2 swap + quote pages), checked 2026-12-04.
 
-const ROUTER_ABI = [
+export const ROUTER_ABI = [
   "function exactInput((bytes path, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
   "function multicall(bytes[] data) payable returns (bytes[] results)",
   "function refundETH() payable",
