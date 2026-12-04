@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { network } from "hardhat";
 import { parseUnits, type Address, type Hex, type PublicClient } from "viem";
-import { estimateAndPropose, MemoryStore, NEWS_RISK_CONFIG } from "@tradynt/agents";
+import { approveProposal, estimateAndPropose, MemoryStore, NEWS_RISK_CONFIG, recordSubmission } from "@tradynt/agents";
 import { listMarkets, verifyMarketBuy, type UnsignedEvmCall } from "@tradynt/execution";
 import type { Analyst, EventAnalysis } from "@tradynt/llm";
 
@@ -94,5 +94,57 @@ describe("News Trader (estimateAndPropose)", () => {
     assert.equal(r.action, "BUY_YES");
     assert.equal(r.risk?.pass, false);
     assert.ok(r.risk!.checks.some((c) => !c.pass && /impact/i.test(c.name)), JSON.stringify(r.risk!.checks.filter((c) => !c.pass)));
+  });
+
+  it("full lifecycle: propose -> approve (fresh re-check) -> user wallet sends -> verified on-chain", async () => {
+    const s = await setup(100);
+    const store = new MemoryStore();
+    const r = await run(s, stubAnalyst(0.6, 85), store);
+    const id = r.proposal!.id;
+    const user = s.user.account.address as Address;
+
+    const other = "0x000000000000000000000000000000000000dEaD";
+    const wrong = await approveProposal(store, id, other, { evmClient: s.client });
+    assert.equal(wrong.ok, false);
+    assert.ok(wrong.checks.some((c) => c.name === "wallet" && !c.pass));
+    assert.equal((await store.getProposal(id))!.status, "pending_approval"); // a wrong wallet doesn't kill it
+
+    const a = await approveProposal(store, id, user, { evmClient: s.client });
+    assert.ok(a.ok, JSON.stringify(a.checks.filter((c) => !c.pass)));
+    assert.equal(a.proposal!.status, "approved");
+    assert.equal(store.approvals[0]!.payloadHash, r.proposal!.payloadHash);
+
+    const hashes: Hex[] = [];
+    for (const c of JSON.parse(r.proposal!.txPayload) as UnsignedEvmCall[]) {
+      const h = await s.user.sendTransaction({ to: c.to, data: c.data, value: 0n });
+      await s.client.waitForTransactionReceipt({ hash: h });
+      hashes.push(h);
+    }
+    const sub = await recordSubmission(store, id, { txHashes: hashes }, { evmClient: s.client });
+    assert.ok(sub.ok, sub.detail);
+    assert.equal((await store.getProposal(id))!.status, "confirmed");
+    assert.equal(store.executions[0]!.status, "confirmed");
+    assert.deepEqual(store.risks.map((x) => [x.phase, x.pass]), [["propose", true], ["approve", false], ["approve", true]]);
+
+    // Already confirmed: cannot be approved again.
+    assert.equal((await approveProposal(store, id, user, { evmClient: s.client })).ok, false);
+  });
+
+  it("approval invalidates tampered or expired proposals", async () => {
+    const s = await setup(100);
+    const store = new MemoryStore();
+    const r = await run(s, stubAnalyst(0.6, 85), store);
+    const user = s.user.account.address as Address;
+
+    const tampered = { ...r.proposal!, id: "tampered", txPayload: r.proposal!.txPayload.replace(/"to":"0x[0-9a-fA-F]{40}"/, `"to":"0x000000000000000000000000000000000000dEaD"`) };
+    await store.saveProposal(tampered);
+    const t = await approveProposal(store, "tampered", user, { evmClient: s.client });
+    assert.equal(t.ok, false);
+    assert.ok(t.checks.some((c) => c.name === "payload_hash" && !c.pass));
+    assert.equal((await store.getProposal("tampered"))!.status, "invalidated");
+
+    const late = await approveProposal(store, r.proposal!.id, user, { evmClient: s.client, now: () => r.proposal!.expiresAt + 1 });
+    assert.equal(late.ok, false);
+    assert.equal((await store.getProposal(r.proposal!.id))!.status, "expired");
   });
 });

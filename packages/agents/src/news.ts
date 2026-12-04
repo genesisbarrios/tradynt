@@ -9,6 +9,7 @@ import {
   type OnchainMarket, type UnsignedEvmCall,
 } from "@tradynt/execution";
 import type { ProposalRecord, Store } from "./store";
+import { allocationCapUsd } from "./momentum";
 
 export const NEWS_AGENT = { id: "news", ens: "news.tradynt.eth" } as const;
 
@@ -136,7 +137,7 @@ export async function estimateAndPropose(p: {
   const decision = analysis
     ? decidePrediction({
         estimatedYes: analysis.estimated_yes_probability, referenceYes: p.referenceYes ?? poolYes,
-        pool: market, bankrollUsd, maxStakeUsd: (cfg.maxTradeAllocationPct / 100) * bankrollUsd, policy: p.policy ?? DEFAULT_PREDICTION_POLICY,
+        pool: market, bankrollUsd, maxStakeUsd: allocationCapUsd(cfg.maxTradeAllocationPct, bankrollUsd), policy: p.policy ?? DEFAULT_PREDICTION_POLICY,
       })
     : { action: "HOLD" as const, reasons: [`No estimate (${analysisError}).`], edge: null, stakeUsd: 0 };
 
@@ -184,7 +185,7 @@ export async function estimateAndPropose(p: {
   const proposal: ProposalRecord = {
     id: randomUUID(), decisionId, agentId: NEWS_AGENT.id, chain: "sepolia", venue: "tradynt-binary-market",
     summary: {
-      side: decision.action, asset, market: asset, question: market.question, stake: `${decision.stakeUsd.toFixed(2)} USDC`,
+      side: decision.action, asset, market: asset, wallet: userAddress, question: market.question, stake: `${decision.stakeUsd.toFixed(2)} USDC`,
       expectedShares: `${Number(q.sharesOut) / 1e6}`, minShares: `${Number(minShares) / 1e6}`,
       avgPrice: `${(decision.edge.avgFillPrice * 100).toFixed(1)}¢`, estimate: `${(decision.edge.estimatedProb * 100).toFixed(1)}%`,
       edge: `${(decision.edge.edge * 100).toFixed(1)} pts`, expectedValue: `$${decision.edge.expectedValueUsd.toFixed(2)}`,

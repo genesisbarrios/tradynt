@@ -17,7 +17,7 @@ export async function GET() {
     return {
       id: p.id, agentId: p.agentId, chain: p.chain, venue: p.venue, summary: p.summary,
       status: expired ? "expired" : p.status, expiresAt: p.expiresAt, createdAt: p.createdAt, quotedAt: p.quotedAt,
-      payloadHash: p.payloadHash,
+      payloadHash: p.payloadHash, txPayload: p.txPayload,
       decoded: decodeProposalPayload(p),
       risk: risk.at(-1) ?? null,
     };

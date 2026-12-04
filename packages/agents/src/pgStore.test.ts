@@ -48,6 +48,13 @@ describe("PgStore against the real migration", () => {
     expect(types.rows[0]).toEqual({ s: "object", i: "object", c: "array" });
     expect(await store.getProposal(p.id)).toEqual(p);
 
+    await store.setProposalStatus(p.id, "approved");
+    expect((await store.getProposal(p.id))?.status).toBe("approved");
+    await store.saveApproval({ proposalId: p.id, wallet: "0.0.5005", payloadHash: p.payloadHash, approvedAt: NOW });
+    await store.saveExecution({ proposalId: p.id, txId: "0.0.5005@1.2", status: "submitted", receipt: null, explorerUrl: null, submittedAt: NOW, confirmedAt: null });
+    await store.saveExecution({ proposalId: p.id, txId: "0.0.5005@1.2", status: "confirmed", receipt: { ok: true }, explorerUrl: "https://x", submittedAt: NOW, confirmedAt: NOW + 3 });
+    const ex = await pg.query<{ status: string; t: string; c: number }>(`select status, jsonb_typeof(receipt) t, extract(epoch from confirmed_at)::int c from executions`);
+    expect(ex.rows).toEqual([{ status: "confirmed", t: "object", c: NOW + 3 }]);
     await store.saveProposal({ ...p, status: "confirmed" }); // status update only
     expect((await store.getProposal(p.id))?.status).toBe("confirmed");
     expect(await store.listProposals({ status: "pending_approval" })).toEqual([]);

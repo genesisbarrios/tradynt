@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Badge, NotConnected, PageHeader, Panel } from "@/components/ui";
 import { ago, useLive } from "@/lib/useLive";
+import { connectSepolia, injectedWallet, sendCalls, type EvmCall } from "@/lib/evmWallet";
 
 type DecodedStep = {
   description: string; kind: string; transactionId?: string; to?: string; payer?: string; value?: string;
@@ -11,7 +12,7 @@ type DecodedStep = {
 type Check = { name: string; pass: boolean; detail: string };
 type Proposal = {
   id: string; agentId: string; chain: string; venue: string; summary: Record<string, string>; status: string;
-  expiresAt: number; createdAt: number; quotedAt: number; payloadHash: string;
+  expiresAt: number; createdAt: number; quotedAt: number; payloadHash: string; txPayload: string;
   decoded: { hashOk: boolean; steps: DecodedStep[] };
   risk: { phase: string; pass: boolean; checks: Check[] } | null;
 };
@@ -59,7 +60,45 @@ function Step({ s, i }: { s: DecodedStep; i: number }) {
   );
 }
 
+async function sha256Hex(s: string) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+type SignState = { phase: "idle" | "working" | "done" | "error"; lines: string[]; explorerUrl?: string | null };
+
+/** Sepolia: approve (server re-check) -> wallet sends each exact call -> server verifies on-chain. */
+function useSepoliaSigner(p: Proposal) {
+  const [st, setSt] = useState<SignState>({ phase: "idle", lines: [] });
+  const log = (line: string, phase: SignState["phase"] = "working", explorerUrl?: string | null) =>
+    setSt((s) => ({ phase, lines: [...s.lines, line], explorerUrl: explorerUrl ?? s.explorerUrl }));
+  const run = async () => {
+    setSt({ phase: "working", lines: [] });
+    try {
+      const w = injectedWallet();
+      if (!w) throw new Error("No browser wallet found (install MetaMask or Rabby).");
+      if ((await sha256Hex(p.txPayload)) !== p.payloadHash) throw new Error("Payload does not match its hash. Not signing.");
+      const account = await connectSepolia(w);
+      log(`Connected ${account}`);
+      const a = await fetch(`/api/proposals/${p.id}/approve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet: account }) });
+      const aj = (await a.json()) as { ok: boolean; checks?: Check[]; error?: string };
+      if (!aj.ok) throw new Error(`Approval re-check failed: ${aj.error ?? aj.checks?.filter((c) => !c.pass).map((c) => c.detail).join(" ")}`);
+      log("Re-check passed with a fresh quote. Confirm each step in your wallet.");
+      const calls = JSON.parse(p.txPayload) as EvmCall[];
+      const hashes = await sendCalls(w, account, calls, (i, h) => log(`Step ${i + 1} sent: ${h.slice(0, 12)}…`));
+      log("Verifying on-chain…");
+      const v = await fetch(`/api/proposals/${p.id}/submitted`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ txHashes: hashes }) });
+      const vj = (await v.json()) as { ok: boolean; detail: string; explorerUrl: string | null };
+      log(vj.detail, vj.ok ? "done" : "error", vj.explorerUrl);
+    } catch (e) {
+      log((e as Error).message, "error");
+    }
+  };
+  return { st, run };
+}
+
 function ProposalCard({ p, now }: { p: Proposal; now: number }) {
+  const signer = useSepoliaSigner(p);
   const left = p.expiresAt - now;
   const live = p.status === "pending_approval" && left > 0;
   const failed = p.risk?.checks.filter((c) => !c.pass) ?? [];
@@ -101,13 +140,25 @@ function ProposalCard({ p, now }: { p: Proposal; now: number }) {
         <div className="space-y-2">
           <div className="text-xs text-muted">Decoded from the unsigned transaction bytes</div>
           {p.decoded.steps.map((st, i) => <Step key={i} s={st} i={i} />)}
-          <button
-            disabled
-            title="Wallet signing is not connected yet"
-            className="mt-2 w-full rounded border border-line px-3 py-2 text-sm text-muted cursor-not-allowed"
-          >
-            {p.chain === "hedera-testnet" ? "Sign in HashPack" : "Sign in browser wallet"} (wallet not connected yet)
-          </button>
+          {p.chain === "sepolia" ? (
+            <button
+              onClick={signer.run}
+              disabled={!live || signer.st.phase === "working" || signer.st.phase === "done" || !p.decoded.hashOk}
+              className="mt-2 w-full rounded border border-accent/50 bg-accent/10 px-3 py-2 text-sm text-accent disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {signer.st.phase === "working" ? "Waiting for wallet…" : signer.st.phase === "done" ? "Done" : "Approve and sign in browser wallet"}
+            </button>
+          ) : (
+            <button disabled title="HashPack connects through WalletConnect" className="mt-2 w-full rounded border border-line px-3 py-2 text-sm text-muted cursor-not-allowed">
+              Sign in HashPack (needs WalletConnect project id)
+            </button>
+          )}
+          {signer.st.lines.length > 0 && (
+            <ul className={`mt-2 space-y-0.5 text-xs ${signer.st.phase === "error" ? "text-down" : signer.st.phase === "done" ? "text-up" : "text-muted"}`}>
+              {signer.st.lines.map((l, i) => <li key={i}>{l}</li>)}
+              {signer.st.explorerUrl && <li><a className="underline" href={signer.st.explorerUrl} target="_blank" rel="noreferrer">View on explorer</a></li>}
+            </ul>
+          )}
         </div>
       </div>
     </Panel>
@@ -117,8 +168,10 @@ function ProposalCard({ p, now }: { p: Proposal; now: number }) {
 export default function ApprovalsPage() {
   const { data, error } = useLive<Resp>("/api/proposals", 5_000);
   const now = useNow();
-  const pending = data?.proposals.filter((p) => p.status === "pending_approval") ?? [];
-  const history = data?.proposals.filter((p) => p.status !== "pending_approval") ?? [];
+  // Cards stay up while being signed (approved/submitted) so the signing log remains visible.
+  const active = (p: Proposal) => p.status === "pending_approval" || p.status === "approved" || p.status === "submitted";
+  const pending = data?.proposals.filter(active) ?? [];
+  const history = data?.proposals.filter((p) => !active(p)) ?? [];
 
   return (
     <>

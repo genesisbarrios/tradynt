@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import type { PortfolioState } from "@tradynt/risk";
-import type { DecisionRecord, ProposalRecord, RiskRecord, Store } from "./store";
+import type { ApprovalRecord, DecisionRecord, ExecutionRecord, ProposalRecord, RiskRecord, Store } from "./store";
 
 // Postgres-backed Store (Supabase in production). Talks plain SQL through a minimal `Db`,
 // so the same code runs against Supabase (postgres driver) and PGlite in tests.
@@ -89,6 +89,26 @@ export class PgStore implements Store {
       `select phase, pass, checks, config, extract(epoch from created_at)::bigint as created_at from risk_checks where decision_id = $1 order by created_at asc, id asc`,
       [decisionId]);
     return rows.map((r) => ({ decisionId, phase: r.phase, pass: r.pass, checks: r.checks, config: r.config, createdAt: Number(r.created_at) }));
+  }
+
+  async setProposalStatus(id: string, status: ProposalRecord["status"]) {
+    await this.db.query(`update proposals set status = $2 where id = $1`, [id, status]);
+  }
+
+  async saveApproval(a: ApprovalRecord) {
+    await this.db.query(
+      `insert into approvals (proposal_id, wallet, payload_hash, approved_at) values ($1, $2, $3, to_timestamp($4))
+       on conflict (proposal_id) do update set wallet = excluded.wallet, payload_hash = excluded.payload_hash, approved_at = excluded.approved_at`,
+      [a.proposalId, a.wallet, a.payloadHash, a.approvedAt]);
+  }
+
+  async saveExecution(e: ExecutionRecord) {
+    await this.db.query(
+      `insert into executions (proposal_id, tx_id, status, receipt, explorer_url, submitted_at, confirmed_at)
+       values ($1, $2, $3, $4::text::jsonb, $5, to_timestamp($6), case when $7::bigint is null then null else to_timestamp($7::bigint) end)
+       on conflict (proposal_id) do update set tx_id = excluded.tx_id, status = excluded.status, receipt = excluded.receipt,
+         explorer_url = excluded.explorer_url, confirmed_at = excluded.confirmed_at`,
+      [e.proposalId, e.txId, e.status, JSON.stringify(e.receipt ?? null), e.explorerUrl, e.submittedAt, e.confirmedAt]);
   }
 
   async listDecisions(agentId?: string, limit = 50) {

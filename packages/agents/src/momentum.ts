@@ -31,6 +31,12 @@ export type MomentumTickResult = {
 
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 
+/**
+ * Largest size the allocation check will accept: one cent under the cap. Sizing exactly at the cap
+ * fails the (strict) risk check on floating-point rounding.
+ */
+export const allocationCapUsd = (pct: number, valueUsd: number) => Math.max(0, Math.floor((pct / 100) * valueUsd * 100 - 1) / 100);
+
 /** Hedera proposals carry an ordered list of unsigned transactions; the wallet signs them in order. */
 export type HederaStep = { description: string; transactionId: string; bytes: string /* base64 */ };
 const step = (description: string, u: UnsignedHederaTx): HederaStep =>
@@ -110,7 +116,7 @@ export async function buildMomentumBuyProposal(p: {
   const valueUsd = (hbar + sauceHeld * sauceHbar) * hbarUsd;
   const exposureUsd = sauceHeld * sauceHbar * hbarUsd;
   const reserveHbar = 5; // keep HBAR for fees
-  const sizeUsd = Math.min((cfg.maxTradeAllocationPct / 100) * valueUsd, Math.max(0, (hbar - reserveHbar) * hbarUsd));
+  const sizeUsd = Math.min(allocationCapUsd(cfg.maxTradeAllocationPct, valueUsd), Math.max(0, (hbar - reserveHbar) * hbarUsd));
   const amountInTinybar = BigInt(Math.floor((sizeUsd / hbarUsd) * 1e8));
   if (amountInTinybar <= 0n) {
     notes.push("Not enough HBAR to size a trade.");
@@ -179,7 +185,7 @@ export async function buildMomentumSellProposal(p: {
     notes.push("SELL signal, but the account holds no SAUCE.");
     return { risk: null, proposal: null, notes };
   }
-  const sizeUsd = Math.min(exposureUsd, (cfg.maxTradeAllocationPct / 100) * valueUsd);
+  const sizeUsd = Math.min(exposureUsd, allocationCapUsd(cfg.maxTradeAllocationPct, valueUsd));
   let amountIn = BigInt(Math.floor((sizeUsd / sauceUsd) * 1e6));
   if (amountIn > heldBase) amountIn = heldBase;
 

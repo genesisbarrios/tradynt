@@ -29,15 +29,25 @@ export type ProposalRecord = {
   payloadHash: string;
   quote: unknown;
   quotedAt: number;
-  status: "pending_approval" | "signed" | "submitted" | "confirmed" | "failed" | "invalidated" | "expired";
+  status: "pending_approval" | "approved" | "submitted" | "confirmed" | "failed" | "invalidated" | "expired";
   expiresAt: number;
   createdAt: number;
+};
+
+export type ApprovalRecord = { proposalId: string; wallet: string; payloadHash: string; approvedAt: number };
+export type ExecutionRecord = {
+  proposalId: string; txId: string; status: "submitted" | "confirmed" | "failed"; receipt: unknown;
+  explorerUrl: string | null; submittedAt: number; confirmedAt: number | null;
 };
 
 export interface Store {
   saveDecision(d: DecisionRecord): Promise<void>;
   saveRisk(r: RiskRecord): Promise<void>;
   saveProposal(p: ProposalRecord): Promise<void>;
+  getProposal(id: string): Promise<ProposalRecord | null>;
+  setProposalStatus(id: string, status: ProposalRecord["status"]): Promise<void>;
+  saveApproval(a: ApprovalRecord): Promise<void>;
+  saveExecution(e: ExecutionRecord): Promise<void>;
   listProposals(filter?: { status?: ProposalRecord["status"]; agentId?: string }): Promise<ProposalRecord[]>;
   listDecisions(agentId?: string, limit?: number): Promise<DecisionRecord[]>;
   portfolioState(agentId: string, live: { valueUsd: number; exposureUsd: number }): Promise<PortfolioState>;
@@ -62,6 +72,15 @@ export class MemoryStore implements Store {
     const i = this.proposals.findIndex((x) => x.id === p.id);
     if (i >= 0) this.proposals[i] = p; else this.proposals.push(p);
   }
+  approvals: ApprovalRecord[] = [];
+  executions: ExecutionRecord[] = [];
+  async getProposal(id: string) { return this.proposals.find((p) => p.id === id) ?? null; }
+  async setProposalStatus(id: string, status: ProposalRecord["status"]) {
+    const p = this.proposals.find((x) => x.id === id);
+    if (p) p.status = status;
+  }
+  async saveApproval(a: ApprovalRecord) { this.approvals = [...this.approvals.filter((x) => x.proposalId !== a.proposalId), a]; }
+  async saveExecution(e: ExecutionRecord) { this.executions = [...this.executions.filter((x) => x.proposalId !== e.proposalId), e]; }
   async listProposals(f: { status?: ProposalRecord["status"]; agentId?: string } = {}) {
     return this.proposals.filter((p) => (!f.status || p.status === f.status) && (!f.agentId || p.agentId === f.agentId)).sort((a, b) => b.createdAt - a.createdAt);
   }
