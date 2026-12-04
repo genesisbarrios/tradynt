@@ -16,7 +16,7 @@ The AI never signs anything. A deterministic risk engine checks every trade, and
 Requires Node 22 and pnpm 10.
 
 ```bash
-pnpm install
+pnpm install          # then create .env with your keys (never committed)
 pnpm test
 pnpm exec tsx scripts/spike-momentum-live.ts   # live read-only market data check
 ```
