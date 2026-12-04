@@ -33,3 +33,11 @@ export async function getHbarUsd(): Promise<number> {
   const j = (await res.json()) as { priceUsd: number };
   return j.priceUsd;
 }
+
+/** Current HTS allowance owner -> spender for a token (0 if none). */
+export async function getTokenAllowance(ownerAccountId: string, tokenId: string, spenderId: string): Promise<bigint> {
+  const res = await fetch(`${HEDERA_TESTNET.mirrorNode}/api/v1/accounts/${ownerAccountId}/allowances/tokens?spender.id=${spenderId}&token.id=${tokenId}`);
+  if (!res.ok) throw new Error(`Mirror node ${res.status} for allowances of ${ownerAccountId}`);
+  const j = (await res.json()) as { allowances: { amount: number }[] };
+  return BigInt(j.allowances[0]?.amount ?? 0);
+}

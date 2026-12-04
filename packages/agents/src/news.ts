@@ -184,7 +184,7 @@ export async function estimateAndPropose(p: {
   const proposal: ProposalRecord = {
     id: randomUUID(), decisionId, agentId: NEWS_AGENT.id, chain: "sepolia", venue: "tradynt-binary-market",
     summary: {
-      side: decision.action, market: asset, question: market.question, stake: `${decision.stakeUsd.toFixed(2)} USDC`,
+      side: decision.action, asset, market: asset, question: market.question, stake: `${decision.stakeUsd.toFixed(2)} USDC`,
       expectedShares: `${Number(q.sharesOut) / 1e6}`, minShares: `${Number(minShares) / 1e6}`,
       avgPrice: `${(decision.edge.avgFillPrice * 100).toFixed(1)}¢`, estimate: `${(decision.edge.estimatedProb * 100).toFixed(1)}%`,
       edge: `${(decision.edge.edge * 100).toFixed(1)} pts`, expectedValue: `$${decision.edge.expectedValueUsd.toFixed(2)}`,

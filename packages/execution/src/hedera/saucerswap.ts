@@ -1,5 +1,5 @@
 import {
-  AccountId, ContractExecuteTransaction, ContractId, Hbar, HbarUnit, TokenId, TransactionId, type Client,
+  AccountAllowanceApproveTransaction, AccountId, ContractExecuteTransaction, ContractId, Hbar, HbarUnit, TokenId, TransactionId, type Client,
 } from "@hiero-ledger/sdk";
 import { Interface, solidityPacked } from "ethers";
 import { HEDERA_TESTNET } from "@tradynt/shared";
@@ -115,6 +115,62 @@ export function buildHbarToTokenSwap(p: {
       fee: `${p.fee / 10_000}%`,
       deadline: new Date(p.deadlineSec * 1000).toISOString(),
     },
+  };
+}
+
+/**
+ * Token -> HBAR swap: multicall(exactInput to the router, unwrapWHBAR to the user).
+ * Requires an HTS allowance for the router first (buildTokenAllowance).
+ */
+export function buildTokenToHbarSwap(p: {
+  client: Client;
+  payerAccountId: string;
+  recipientEvmAddress: string;
+  tokenIn: string;
+  fee: number;
+  amountIn: bigint; // token base units
+  amountOutMinimumTinybar: bigint;
+  deadlineSec: number;
+  gas?: number;
+}): UnsignedHederaTx {
+  const path = encodePath([p.tokenIn, SAUCER_TESTNET.whbarToken], [p.fee]);
+  const swap = router.encodeFunctionData("exactInput", [{
+    path, recipient: contractAddr(SAUCER_TESTNET.router), deadline: p.deadlineSec, amountIn: p.amountIn, amountOutMinimum: p.amountOutMinimumTinybar,
+  }]);
+  const unwrap = router.encodeFunctionData("unwrapWHBAR", [p.amountOutMinimumTinybar, p.recipientEvmAddress]);
+  const data = router.encodeFunctionData("multicall", [[swap, unwrap]]);
+  const txId = TransactionId.generate(AccountId.fromString(p.payerAccountId));
+  const tx = new ContractExecuteTransaction()
+    .setContractId(SAUCER_TESTNET.router)
+    .setGas(p.gas ?? 1_000_000)
+    .setFunctionParameters(Buffer.from(data.slice(2), "hex"))
+    .setTransactionId(txId)
+    .setTransactionMemo("Tradynt: momentum.tradynt.eth swap")
+    .freezeWith(p.client);
+  return {
+    bytes: tx.toBytes(),
+    transactionId: txId.toString(),
+    summary: {
+      venue: "SaucerSwap V2 (Hedera testnet)", router: SAUCER_TESTNET.router, payer: p.payerAccountId,
+      payToken: p.tokenIn, payAmount: p.amountIn.toString(), receive: "HBAR",
+      minimumReceived: `${Number(p.amountOutMinimumTinybar) / 1e8} HBAR`, fee: `${p.fee / 10_000}%`,
+      deadline: new Date(p.deadlineSec * 1000).toISOString(),
+    },
+  };
+}
+
+/** Exact-amount HTS allowance letting the router pull `amount` of `token` from the owner. */
+export function buildTokenAllowance(p: { client: Client; ownerAccountId: string; token: string; amount: bigint }): UnsignedHederaTx {
+  const txId = TransactionId.generate(AccountId.fromString(p.ownerAccountId));
+  const tx = new AccountAllowanceApproveTransaction()
+    .approveTokenAllowance(p.token, p.ownerAccountId, SAUCER_TESTNET.router, Number(p.amount))
+    .setTransactionId(txId)
+    .setTransactionMemo("Tradynt: allow SaucerSwap router")
+    .freezeWith(p.client);
+  return {
+    bytes: tx.toBytes(),
+    transactionId: txId.toString(),
+    summary: { action: "token allowance", token: p.token, spender: SAUCER_TESTNET.router, amount: p.amount.toString() },
   };
 }
 

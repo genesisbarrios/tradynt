@@ -81,7 +81,7 @@ export class MemoryStore implements Store {
       consecutiveLosses: 0, // filled from positions once P&L tracking is in the database
       lastLossAt: null,
       recentProposals: this.proposals.filter((p) => p.agentId === agentId).map((p) => ({
-        agentId: p.agentId, asset: p.summary.receiveToken ?? p.summary.market ?? "", side: p.summary.side ?? "", createdAt: p.createdAt,
+        agentId: p.agentId, asset: p.summary.asset ?? p.summary.receiveToken ?? p.summary.market ?? "", side: p.summary.side ?? "", createdAt: p.createdAt,
       })),
     };
   }
