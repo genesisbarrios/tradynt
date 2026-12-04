@@ -1,0 +1,160 @@
+import { randomUUID, createHash } from "node:crypto";
+import { Client } from "@hiero-ledger/sdk";
+import { HEDERA_MAINNET_DATA, HEDERA_TESTNET } from "@tradynt/shared";
+import { getMainnetCandles } from "@tradynt/market-data";
+import { analyzeMomentum, type MomentumSnapshot } from "@tradynt/strategy";
+import { DEFAULT_RISK_CONFIG, evaluateRisk, type RiskConfig, type RiskResult } from "@tradynt/risk";
+import { analyzeMomentumWithLlm, type Analyst, type MomentumAnalysis } from "@tradynt/llm";
+import {
+  buildHbarToTokenSwap, getHbarUsd, getHederaBalances, isTokenAssociated, minOut, quoteExactInput, SAUCER_TESTNET,
+} from "@tradynt/execution";
+import type { ProposalRecord, Store } from "./store";
+
+export const MOMENTUM_AGENT = { id: "momentum", ens: "momentum.tradynt.eth" } as const;
+
+export const MOMENTUM_RISK_CONFIG: RiskConfig = {
+  ...DEFAULT_RISK_CONFIG,
+  allowlist: { "hedera-testnet": [HEDERA_TESTNET.tokens.SAUCE.id] },
+};
+
+export type MomentumTickResult = {
+  decisionId: string;
+  snapshot: MomentumSnapshot | null;
+  analysis: MomentumAnalysis | null;
+  analysisError: string | null;
+  action: "BUY" | "SELL" | "HOLD";
+  risk: RiskResult | null;
+  proposal: ProposalRecord | null;
+  notes: string[];
+};
+
+const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
+
+/**
+ * One cycle of the Momentum Trader. Never signs anything: a passing trade becomes an
+ * unsigned HashPack-ready transaction stored as a proposal for the user to approve.
+ */
+export async function tickMomentum(ctx: {
+  store: Store;
+  analyst: Analyst | null; // null = no LLM configured -> no trades (confidence check fails closed)
+  userAccountId: string;
+  riskConfig?: RiskConfig;
+  slippageBps?: number;
+  now?: () => number;
+}): Promise<MomentumTickResult> {
+  const now = ctx.now ?? (() => Math.floor(Date.now() / 1000));
+  const cfg = ctx.riskConfig ?? MOMENTUM_RISK_CONFIG;
+  const notes: string[] = [];
+  const decisionId = randomUUID();
+
+  // 1. Market data and rule signal
+  const series = await getMainnetCandles(HEDERA_MAINNET_DATA.tokens.SAUCE.id, "HOUR", 6 * 86400);
+  const snapshot = analyzeMomentum(series.candles);
+  const inputs = { pair: "SAUCE/HBAR", fetchedAt: series.fetchedAt, lastCandleTs: series.lastCandleTs, liquidityUsd: series.liquidityUsd, snapshot };
+  const inputsHash = sha256(JSON.stringify(inputs));
+
+  // 2. LLM interpretation (can only lower conviction)
+  let analysis: MomentumAnalysis | null = null;
+  let analysisError: string | null = null;
+  let model: string | null = null;
+  if (snapshot && ctx.analyst && snapshot.signal !== "HOLD") {
+    const r = await analyzeMomentumWithLlm(ctx.analyst, {
+      pair: "SAUCE/HBAR", snapshot: snapshot as unknown as Record<string, unknown>,
+      recentCloses: series.candles.slice(-24).map((c) => c.close), liquidityUsd: series.liquidityUsd, dataAgeSec: now() - series.fetchedAt,
+    });
+    model = r.model;
+    if (r.ok) analysis = r.value; else analysisError = `${r.reason}: ${r.detail}`;
+  } else if (!ctx.analyst) {
+    notes.push("No LLM configured; trades are blocked by the confidence check.");
+  }
+  const action: "BUY" | "SELL" | "HOLD" = !snapshot ? "HOLD" : analysis ? analysis.recommendation : snapshot.signal === "HOLD" ? "HOLD" : ctx.analyst ? "HOLD" : snapshot.signal;
+
+  await ctx.store.saveDecision({
+    id: decisionId, agentId: MOMENTUM_AGENT.id, action, confidence: analysis?.confidence ?? null, subject: "SAUCE/HBAR",
+    inputs, inputsHash, analysis, model, createdAt: now(),
+  });
+
+  if (action === "HOLD") {
+    return { decisionId, snapshot, analysis, analysisError, action, risk: null, proposal: null, notes };
+  }
+  if (action === "SELL") {
+    // Selling SAUCE needs an HTS allowance to the router first (a separate user-signed tx). Built next.
+    notes.push("SELL signal recorded; token->HBAR execution path is not enabled yet.");
+    return { decisionId, snapshot, analysis, analysisError, action, risk: null, proposal: null, notes };
+  }
+
+  const built = await buildMomentumBuyProposal({
+    store: ctx.store, decisionId, userAccountId: ctx.userAccountId, snapshot: snapshot!, confidence: analysis?.confidence ?? Number.NaN,
+    signalFetchedAt: series.fetchedAt, liquidityUsd: series.liquidityUsd, cfg, slippageBps: ctx.slippageBps ?? 50, now,
+  });
+  notes.push(...built.notes);
+  return { decisionId, snapshot, analysis, analysisError, action, risk: built.risk, proposal: built.proposal, notes };
+}
+
+/** Steps 3-6 of a BUY: size from live balance, quote, risk-check, build the unsigned swap. */
+export async function buildMomentumBuyProposal(p: {
+  store: Store; decisionId: string; userAccountId: string; snapshot: MomentumSnapshot; confidence: number;
+  signalFetchedAt: number; liquidityUsd: number; cfg: RiskConfig; slippageBps: number; now: () => number;
+}): Promise<{ risk: RiskResult | null; proposal: ProposalRecord | null; notes: string[] }> {
+  const { store, decisionId, cfg, now, slippageBps } = p;
+  const notes: string[] = [];
+  const ctx = { userAccountId: p.userAccountId };
+  const snapshot = p.snapshot;
+  const series = { fetchedAt: p.signalFetchedAt, liquidityUsd: p.liquidityUsd };
+  // 3. Size the BUY from the user's live testnet balance
+  const [bal, hbarUsd] = await Promise.all([getHederaBalances(ctx.userAccountId), getHbarUsd()]);
+  const hbar = Number(bal.hbarTinybar) / 1e8;
+  const sauceHeld = Number(bal.tokens[HEDERA_TESTNET.tokens.SAUCE.id] ?? 0n) / 1e6;
+  const sauceHbar = snapshot!.price; // HBAR per SAUCE (mainnet reference)
+  const valueUsd = (hbar + sauceHeld * sauceHbar) * hbarUsd;
+  const exposureUsd = sauceHeld * sauceHbar * hbarUsd;
+  const reserveHbar = 5; // keep HBAR for fees
+  const sizeUsd = Math.min((cfg.maxTradeAllocationPct / 100) * valueUsd, Math.max(0, (hbar - reserveHbar) * hbarUsd));
+  const amountInTinybar = BigInt(Math.floor((sizeUsd / hbarUsd) * 1e8));
+  if (amountInTinybar <= 0n) {
+    notes.push("Not enough HBAR to size a trade.");
+    return { risk: null, proposal: null, notes };
+  }
+
+  // 4. Executable testnet quote
+  const q = await quoteExactInput(SAUCER_TESTNET.whbarToken, HEDERA_TESTNET.tokens.SAUCE.id, 3000, amountInTinybar);
+  // Price impact vs a tiny reference quote from the same pool.
+  const ref = await quoteExactInput(SAUCER_TESTNET.whbarToken, HEDERA_TESTNET.tokens.SAUCE.id, 3000, 1_000_000n); // 0.01 HBAR
+  const refRate = Number(ref.amountOut) / 1_000_000;
+  const rate = Number(q.amountOut) / Number(amountInTinybar);
+  const priceImpactPct = refRate > 0 ? Math.max(0, ((refRate - rate) / refRate) * 100) : 100;
+
+  // 5. Deterministic risk check (final say)
+  const portfolio = await store.portfolioState(MOMENTUM_AGENT.id, { valueUsd, exposureUsd });
+  const risk = evaluateRisk({
+    agentId: MOMENTUM_AGENT.id, chain: "hedera-testnet", asset: HEDERA_TESTNET.tokens.SAUCE.id, side: "BUY",
+    sizeUsd, slippagePct: slippageBps / 100, priceImpactPct, liquidityUsd: series.liquidityUsd,
+    confidence: p.confidence, dataTimestamp: series.fetchedAt, quoteTimestamp: q.quotedAt,
+    requiredBalance: Number(amountInTinybar) / 1e8 + reserveHbar, availableBalance: hbar, increasesExposure: true,
+  }, portfolio, cfg, { now: now(), killSwitch: await store.killSwitchActive() });
+  await store.saveRisk({ decisionId, phase: "propose", pass: risk.pass, checks: risk.checks, config: cfg, createdAt: now() });
+  if (!risk.pass) return { risk, proposal: null, notes };
+
+  if (!(await isTokenAssociated(ctx.userAccountId, HEDERA_TESTNET.tokens.SAUCE.id))) {
+    notes.push("Your account must associate SAUCE before it can receive it (one-time, signed in HashPack).");
+  }
+  if (!bal.evmAddress) throw new Error("User account has no EVM address on the mirror node");
+
+  // 6. Unsigned transaction -> proposal
+  const client = Client.forTestnet();
+  const unsigned = buildHbarToTokenSwap({
+    client, payerAccountId: ctx.userAccountId, recipientEvmAddress: bal.evmAddress,
+    tokenOut: HEDERA_TESTNET.tokens.SAUCE.id, fee: 3000, amountInTinybar, amountOutMinimum: minOut(q.amountOut, slippageBps),
+    deadlineSec: now() + 180,
+  });
+  client.close();
+  const proposal: ProposalRecord = {
+    id: randomUUID(), decisionId, agentId: MOMENTUM_AGENT.id, chain: "hedera-testnet", venue: "saucerswap-v2",
+    summary: { ...unsigned.summary, side: "BUY", sizeUsd: sizeUsd.toFixed(2), expectedOut: `${Number(q.amountOut) / 1e6} SAUCE`, priceImpact: `${priceImpactPct.toFixed(3)}%` },
+    txPayload: Buffer.from(unsigned.bytes).toString("base64"), payloadHash: sha256(unsigned.bytes),
+    quote: { amountIn: amountInTinybar.toString(), amountOut: q.amountOut.toString(), fee: q.fee }, quotedAt: q.quotedAt,
+    status: "pending_approval", expiresAt: now() + 120, createdAt: now(),
+  };
+  await store.saveProposal(proposal);
+  return { risk, proposal, notes };
+}

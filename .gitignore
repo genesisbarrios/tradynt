@@ -12,3 +12,4 @@ contracts/broadcast
 .env*
 contracts/artifacts
 contracts/types
+*.tsbuildinfo

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@hiero-ledger/sdk": "^2.91.0",
+    "@tradynt/agents": "workspace:*",
     "@tradynt/audit": "workspace:*",
     "@tradynt/execution": "workspace:*",
     "@tradynt/market-data": "workspace:*",

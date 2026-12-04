@@ -11,6 +11,9 @@ importers:
       '@hiero-ledger/sdk':
         specifier: ^2.91.0
         version: 2.91.0
+      '@tradynt/agents':
+        specifier: workspace:*
+        version: link:packages/agents
       '@tradynt/audit':
         specifier: workspace:*
         version: link:packages/audit
@@ -149,7 +152,29 @@ importers:
         specifier: ^2.58.10
         version: 2.58.10(typescript@5.9.3)(zod@3.25.76)
 
-  packages/agents: {}
+  packages/agents:
+    dependencies:
+      '@hiero-ledger/sdk':
+        specifier: ^2.91.0
+        version: 2.91.0
+      '@tradynt/execution':
+        specifier: workspace:*
+        version: link:../execution
+      '@tradynt/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@tradynt/market-data':
+        specifier: workspace:*
+        version: link:../market-data
+      '@tradynt/risk':
+        specifier: workspace:*
+        version: link:../risk
+      '@tradynt/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@tradynt/strategy':
+        specifier: workspace:*
+        version: link:../strategy
 
   packages/audit:
     dependencies:
