@@ -10,3 +10,5 @@ contracts/broadcast
 *.log
 .DS_Store
 .env*
+contracts/artifacts
+contracts/types
