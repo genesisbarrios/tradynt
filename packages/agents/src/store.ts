@@ -42,6 +42,9 @@ export interface Store {
   listDecisions(agentId?: string, limit?: number): Promise<DecisionRecord[]>;
   portfolioState(agentId: string, live: { valueUsd: number; exposureUsd: number }): Promise<PortfolioState>;
   killSwitchActive(): Promise<boolean>;
+  /** Dedup for inputs that cost an LLM call (e.g. headlines). */
+  hasSeen(key: string): Promise<boolean>;
+  markSeen(key: string): Promise<void>;
 }
 
 const dayStart = (now: number) => now - (now % 86400);
@@ -83,4 +86,7 @@ export class MemoryStore implements Store {
     };
   }
   async killSwitchActive() { return this.killSwitch; }
+  seen = new Set<string>();
+  async hasSeen(key: string) { return this.seen.has(key); }
+  async markSeen(key: string) { this.seen.add(key); }
 }

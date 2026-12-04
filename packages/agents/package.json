@@ -15,6 +15,7 @@
     "@tradynt/market-data": "workspace:*",
     "@tradynt/risk": "workspace:*",
     "@tradynt/shared": "workspace:*",
-    "@tradynt/strategy": "workspace:*"
+    "@tradynt/strategy": "workspace:*",
+    "viem": "^2.58.10"
   }
 }
