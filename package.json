@@ -1,0 +1,24 @@
+{
+  "name": "tradynt",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -b --pretty",
+    "spike": "tsx --env-file=.env"
+  },
+  "dependencies": {
+    "@tradynt/market-data": "workspace:*",
+    "@tradynt/risk": "workspace:*",
+    "@tradynt/shared": "workspace:*",
+    "@tradynt/strategy": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^5.7",
+    "vitest": "^3"
+  }
+}
