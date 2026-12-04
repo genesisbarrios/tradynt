@@ -39,7 +39,10 @@ export async function listActiveMarkets(opts: { limit?: number; tagId?: number }
   if (opts.tagId) q.set("tag_id", String(opts.tagId));
   const res = await fetch(`${POLYMARKET.gammaApi}/markets?${q}`);
   if (!res.ok) throw new Error(`Gamma ${res.status}`);
-  return ((await res.json()) as RawGamma[]).map(parse).filter((m) => m.yesPrice !== null);
+  const now = Date.now();
+  // Gamma can list markets as active after their end date; only keep ones still open.
+  return ((await res.json()) as RawGamma[]).map(parse)
+    .filter((m) => m.yesPrice !== null && (!m.endDate || Date.parse(m.endDate) > now));
 }
 
 export async function getMarket(id: string): Promise<GammaMarket> {
