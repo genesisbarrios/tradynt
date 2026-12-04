@@ -1,5 +1,5 @@
 import type { MomentumSnapshot } from "@tradynt/strategy";
-import type { GammaMarket } from "@tradynt/market-data";
+import type { GammaMarket, NewsItem } from "@tradynt/market-data";
 
 export type MomentumResponse = {
   pair: string;
@@ -17,3 +17,5 @@ export type MomentumResponse = {
 };
 
 export type MarketsResponse = { source: string; fetchedAt: number; markets: GammaMarket[] };
+
+export type NewsResponse = { items: NewsItem[]; errors: { source: string; error: string }[]; fetchedAt: number; sources: { name: string; tier: number }[] };

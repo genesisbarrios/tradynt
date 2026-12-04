@@ -2,10 +2,11 @@
 
 import { Badge, NotConnected, PageHeader, Panel } from "@/components/ui";
 import { ago, fmt, useLive } from "@/lib/useLive";
-import type { MarketsResponse } from "@/lib/types";
+import type { MarketsResponse, NewsResponse } from "@/lib/types";
 
 export default function NewsPage() {
   const { data, error } = useLive<MarketsResponse>("/api/markets", 60_000);
+  const news = useLive<NewsResponse>("/api/news", 120_000);
 
   return (
     <>
@@ -17,11 +18,24 @@ export default function NewsPage() {
       {error && <div className="mb-4 rounded border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">Data error: {error}</div>}
 
       <div className="grid lg:grid-cols-3 gap-4 mb-4">
-        <Panel title="Breaking news">
-          <NotConnected what="News ingestion" needs="GDELT + curated RSS feeds, built on Day 4 of the plan." />
+        <Panel title="Breaking news" right={news.data && <span className="text-xs text-muted">{news.data.items.length} stories · {ago(news.data.fetchedAt)}</span>}>
+          {!news.data ? <div className="text-sm text-muted">Loading feeds…</div> : (
+            <ul className="max-h-[420px] overflow-y-auto -mr-2 pr-2 divide-y divide-line">
+              {news.data.items.map((n) => (
+                <li key={n.url} className="py-2">
+                  <a href={n.url} target="_blank" rel="noreferrer" className="text-sm leading-snug hover:text-accent">{n.title}</a>
+                  <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
+                    <Badge tone={n.tier === 1 ? "accent" : "muted"}>{n.tier === 1 ? "official" : "news"}</Badge>
+                    <span>{n.source}</span><span>·</span><span>{ago(n.publishedAt)}</span>
+                  </div>
+                </li>
+              ))}
+              {news.data.errors.map((e) => <li key={e.source} className="py-2 text-xs text-warn">{e.source}: {e.error}</li>)}
+            </ul>
+          )}
         </Panel>
         <Panel title="AI event analysis" className="lg:col-span-2">
-          <NotConnected what="Event analysis" needs="Needs news ingestion and ANTHROPIC_API_KEY. Each estimate will show headline, source, time, matched market, probabilities, rationale and risks." />
+          <NotConnected what="Event analysis" needs="Needs ANTHROPIC_API_KEY. Each estimate will show headline, source, time, matched market, probabilities, rationale and risks." />
         </Panel>
       </div>
 
