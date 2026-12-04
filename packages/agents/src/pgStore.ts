@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import type { PortfolioState } from "@tradynt/risk";
-import type { ApprovalRecord, DecisionRecord, ExecutionRecord, ProposalRecord, ReplayBundle, RiskRecord, Store } from "./store";
+import type { AuditEventRecord, ApprovalRecord, DecisionRecord, ExecutionRecord, ProposalRecord, ReplayBundle, RiskRecord, Store } from "./store";
 
 // Postgres-backed Store (Supabase in production). Talks plain SQL through a minimal `Db`,
 // so the same code runs against Supabase (postgres driver) and PGlite in tests.
@@ -127,7 +127,8 @@ export class PgStore implements Store {
               extract(epoch from confirmed_at)::bigint as confirmed_at from executions where proposal_id = any($1::uuid[])`, [ids]))
       .map((r) => ({ proposalId: r.proposal_id, txId: r.tx_id, status: r.status, receipt: r.receipt, explorerUrl: r.explorer_url,
         submittedAt: Number(r.submitted_at), confirmedAt: r.confirmed_at === null ? null : Number(r.confirmed_at) }));
-    return { decision, risks: await this.riskChecks(decisionId), proposals, approvals, executions };
+    const audit = await this.auditEvents([decisionId, ...ids]);
+    return { decision, risks: await this.riskChecks(decisionId), proposals, approvals, executions, audit };
   }
 
   private async decisionsWhere(where: string, params: unknown[], limit: number): Promise<DecisionRecord[]> {
@@ -201,6 +202,27 @@ export class PgStore implements Store {
 
   async setKillSwitch(active: boolean, reason: string | null) {
     await this.db.query(`update kill_switch set active = $1, reason = $2, updated_at = now() where id = 1`, [active, reason]);
+  }
+
+  async saveAuditEvent(e: AuditEventRecord) {
+    await this.db.query(
+      `insert into audit_events (type, agent_id, ref_id, payload, payload_hash, hcs_topic, hcs_seq, hcs_tx_id, hcs_error, created_at)
+       values ($1, $2, $3, $4::text::jsonb, $5, $6, $7, $8, $9, to_timestamp($10))`,
+      [e.type, e.agentId, e.refId, JSON.stringify(e.payload ?? null), e.payloadHash, e.hcsTopic, e.hcsSeq, e.hcsTxId, e.hcsError, e.createdAt]);
+  }
+
+  async auditEvents(refIds: string[]): Promise<AuditEventRecord[]> {
+    if (refIds.length === 0) return [];
+    const rows = await this.db.query<{
+      type: AuditEventRecord["type"]; agent_id: string | null; ref_id: string; payload: unknown; payload_hash: string;
+      hcs_topic: string | null; hcs_seq: string | number | null; hcs_tx_id: string | null; hcs_error: string | null; created_at: string | number;
+    }>(
+      `select type, agent_id, ref_id, payload, payload_hash, hcs_topic, hcs_seq, hcs_tx_id, hcs_error, extract(epoch from created_at)::bigint as created_at
+       from audit_events where ref_id = any($1::text[]) order by local_seq asc`, [refIds]);
+    return rows.map((r) => ({
+      type: r.type, agentId: r.agent_id, refId: r.ref_id, payload: r.payload, payloadHash: r.payload_hash, hcsTopic: r.hcs_topic,
+      hcsSeq: r.hcs_seq === null ? null : Number(r.hcs_seq), hcsTxId: r.hcs_tx_id, hcsError: r.hcs_error, createdAt: Number(r.created_at),
+    }));
   }
 
   async hasSeen(key: string) {

@@ -13,6 +13,8 @@ type Replay = {
     decoded: { hashOk: boolean; steps: { description: string; kind: string; calls: { fn: string; args: Record<string, string> }[] }[] } }[];
   approvals: { proposalId: string; wallet: string; payloadHash: string; approvedAt: number }[];
   executions: { proposalId: string; txId: string; status: string; explorerUrl: string | null; submittedAt: number; confirmedAt: number | null; receipt: unknown }[];
+  audit: { type: string; refId: string; payloadHash: string; localOk: boolean; hcsTopic: string | null; hcsSeq: number | null; hcsError: string | null; createdAt: number;
+    hedera: { ok: boolean; detail: string; consensusTimestamp: string | null; url: string } | null }[];
 };
 
 const actionTone = (a: string) => (a.startsWith("BUY") ? "up" : a.startsWith("SELL") ? "down" : "muted");
@@ -53,7 +55,10 @@ function ReplayView({ id }: { id: string }) {
         <div className="mb-1">
           Inputs hash <span className="num">{d.inputsHash.slice(0, 16)}…</span>{" "}
           {d.inputsHashOk ? <Badge tone="up">recomputed, matches</Badge> : <Badge tone="down">does not match stored data</Badge>}{" "}
-          <Badge>Hedera anchor pending audit topic</Badge>
+          {(() => {
+            const e = data.audit.find((x) => x.type === "decision");
+            return e?.hedera ? (e.hedera.ok ? <Badge tone="up">anchored on Hedera</Badge> : <Badge tone="down">Hedera check failed</Badge>) : <Badge>not anchored on Hedera</Badge>;
+          })()}
         </div>
         <Json v={inputs} />
       </Stage>
@@ -105,6 +110,29 @@ function ReplayView({ id }: { id: string }) {
             <div className="text-muted">submitted {fmtTime(e.submittedAt)}{e.confirmedAt ? ` · verified ${fmtTime(e.confirmedAt)}` : ""}</div>
           </div>
         ))}
+      </Stage>
+      <Stage n={8} title="Audit trail" ok={data.audit.length ? data.audit.every((e) => e.localOk && (e.hedera ? e.hedera.ok : true)) : null}>
+        {data.audit.length === 0 ? <div className="text-muted">No audit records (written before auditing was enabled).</div> : (
+          <table className="w-full">
+            <thead className="text-left text-muted"><tr><th className="py-0.5">Record</th><th>Hash</th><th>Stored data</th><th>Hedera</th></tr></thead>
+            <tbody>
+              {data.audit.map((e, i) => (
+                <tr key={i} className="border-t border-line align-top">
+                  <td className="py-1">{e.type.replace("_", " ")}</td>
+                  <td className="num">{e.payloadHash.slice(0, 12)}…</td>
+                  <td>{e.localOk ? <span className="text-up">✓ matches</span> : <span className="text-down">✗ changed</span>}</td>
+                  <td>
+                    {e.hedera ? (
+                      <a href={e.hedera.url} target="_blank" rel="noreferrer" className={e.hedera.ok ? "text-up underline" : "text-down underline"} title={e.hedera.detail}>
+                        {e.hedera.ok ? "✓" : "✗"} {e.hcsTopic} #{e.hcsSeq}
+                      </a>
+                    ) : e.hcsError ? <span className="text-down" title={e.hcsError}>publish failed</span> : <span className="text-muted">not published (no audit topic configured)</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </Stage>
     </div>
   );

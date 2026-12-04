@@ -6,10 +6,11 @@
 //   ANTHROPIC_API_KEY       Claude; without it no trades pass the confidence check
 //   HEDERA_USER_ACCOUNT_ID  user's HashPack account (0.0.x)           -> Momentum Trader
 //   SEPOLIA_RPC_URL, BINARY_MARKET_ADDRESS, SEPOLIA_USER_ADDRESS        -> News Trader
+//   HEDERA_OPERATOR_ID, HEDERA_OPERATOR_KEY, HEDERA_AUDIT_TOPIC_ID -> audit hashes published to HCS
 //   MOMENTUM_INTERVAL_SEC (300), NEWS_INTERVAL_SEC (600)
 // Flags: --once runs each enabled agent one time and exits.
 import { isAddress, type Address } from "viem";
-import { MemoryStore, PgStore, postgresDb, tickMomentum, tickNews, type Store } from "@tradynt/agents";
+import { MemoryStore, PgStore, postgresDb, publisherFromEnv, tickMomentum, tickNews, withAudit, type Store } from "@tradynt/agents";
 import { ClaudeAnalyst, type Analyst } from "@tradynt/llm";
 import { sepoliaClient } from "@tradynt/execution";
 
@@ -19,8 +20,12 @@ const log = (agent: string, msg: string, extra?: unknown) =>
   console.log(JSON.stringify({ t: new Date().toISOString(), agent, msg, ...(extra ? { extra } : {}) }));
 
 const db = env.DATABASE_URL ? postgresDb(env.DATABASE_URL) : null;
-const store: Store = db ? new PgStore(db) : new MemoryStore();
+const publisher = await publisherFromEnv(env);
+const store: Store = withAudit(db ? new PgStore(db) : new MemoryStore(), publisher, {
+  onError: (e) => log("audit", "publish failed", { error: e instanceof Error ? e.message : String(e) }),
+});
 if (!db) log("worker", "DATABASE_URL not set: using in-memory store (proposals are not visible to the web app)");
+log("audit", publisher ? `publishing to Hedera topic ${publisher.topicId}` : "HEDERA_OPERATOR_ID/KEY/AUDIT_TOPIC_ID not set: audit hashes recorded locally only");
 
 const analyst: Analyst | null = env.ANTHROPIC_API_KEY ? new ClaudeAnalyst() : null;
 if (!analyst) log("worker", "ANTHROPIC_API_KEY not set: agents record signals but cannot pass the confidence check");

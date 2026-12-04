@@ -204,6 +204,7 @@ create table portfolio_snapshots (
 -- ── Audit ────────────────────────────────────────────────────────────────
 create table audit_events (
   id uuid primary key default gen_random_uuid(),
+  local_seq bigserial,                         -- insertion order (several events can share a second)
   type text not null,
   agent_id text,
   ref_id text not null,
@@ -212,6 +213,7 @@ create table audit_events (
   hcs_topic text,
   hcs_seq bigint,
   hcs_tx_id text,
+  hcs_error text,                              -- set when publishing to Hedera failed
   consensus_ts text,
   created_at timestamptz not null default now()
 );

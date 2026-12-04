@@ -5,7 +5,7 @@ import { HEDERA_TESTNET } from "@tradynt/shared";
 // Hedera Consensus Service audit trail. Full payloads live in Supabase; HCS stores
 // a small envelope with the sha256 of the canonical JSON so anyone can verify it later.
 
-export type AuditType = "decision" | "risk_result" | "approval" | "submission" | "confirmation" | "failure" | "ens_update";
+export type AuditType = "decision" | "risk_result" | "proposal" | "approval" | "submission" | "confirmation" | "failure" | "ens_update";
 
 export type AuditEnvelope = {
   v: 1;
@@ -71,3 +71,29 @@ export async function readAuditMessage(topicId: string, sequence: number): Promi
 }
 
 export const hashscanTopicUrl = (topicId: string) => `${HEDERA_TESTNET.hashscan}/topic/${topicId}`;
+
+export type AuditVerification = {
+  ok: boolean;
+  detail: string;
+  consensusTimestamp: string | null;
+  url: string;
+};
+
+/**
+ * Proves a stored record was published: the HCS message at (topic, sequence) must be a Tradynt
+ * envelope whose hash equals the canonical hash of the payload we hold now, for the same ref.
+ */
+export async function verifyAuditRecord(
+  r: { topicId: string; sequence: number; payload: unknown; ref: string; type: AuditType },
+  read: (topicId: string, sequence: number) => Promise<MirrorTopicMessage | null> = readAuditMessage,
+): Promise<AuditVerification> {
+  const url = `${HEDERA_TESTNET.hashscan}/topic/${r.topicId}/message/${r.sequence}`;
+  const m = await read(r.topicId, r.sequence);
+  if (!m) return { ok: false, detail: "Message not found on the mirror node (yet).", consensusTimestamp: null, url };
+  const e = m.envelope;
+  if (!e || e.app !== "tradynt") return { ok: false, detail: "Message is not a Tradynt audit envelope.", consensusTimestamp: m.consensusTimestamp, url };
+  if (e.ref !== r.ref || e.type !== r.type) return { ok: false, detail: `Envelope is for ${e.type} ${e.ref}, not ${r.type} ${r.ref}.`, consensusTimestamp: m.consensusTimestamp, url };
+  const hash = hashPayload(r.payload);
+  if (e.hash !== hash) return { ok: false, detail: `Hash on Hedera ${e.hash.slice(0, 12)}… differs from stored data ${hash.slice(0, 12)}…`, consensusTimestamp: m.consensusTimestamp, url };
+  return { ok: true, detail: "Stored data matches the hash published on Hedera.", consensusTimestamp: m.consensusTimestamp, url };
+}

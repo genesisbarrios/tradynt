@@ -1,10 +1,10 @@
 import { approveProposal } from "@tradynt/agents";
-import { getEvmClient, getStore } from "@/lib/db";
+import { getAuditedStore, getEvmClient } from "@/lib/db";
 
 // Approval gate: re-checks the proposal with a fresh quote for the connected wallet.
 // Approving does not move funds; the user's wallet still has to sign the exact transactions.
 export async function POST(req: Request, ctx: RouteContext<"/api/proposals/[id]/approve">) {
-  const store = getStore();
+  const store = await getAuditedStore();
   if (!store) return Response.json({ ok: false, error: "Database not connected" }, { status: 503 });
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => ({}))) as { wallet?: unknown };

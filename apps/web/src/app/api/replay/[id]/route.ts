@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { hashPayload } from "@tradynt/audit";
+import { hashPayload, verifyAuditRecord } from "@tradynt/audit";
 import { decodeProposalPayload } from "@tradynt/execution";
 import { getStore } from "@/lib/db";
 
@@ -20,6 +20,12 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/replay/[id]">) 
     proposals: r.proposals.map((p) => ({ id: p.id, chain: p.chain, venue: p.venue, summary: p.summary, status: p.status, payloadHash: p.payloadHash, createdAt: p.createdAt, decoded: decodeProposalPayload(p) })),
     approvals: r.approvals,
     executions: r.executions,
-    hcs: null, // anchored once the audit topic exists (needs the new operator account)
+    audit: await Promise.all(r.audit.map(async (e) => {
+      const localOk = hashPayload(e.payload) === e.payloadHash;
+      const hedera = e.hcsTopic && e.hcsSeq !== null
+        ? await verifyAuditRecord({ topicId: e.hcsTopic, sequence: e.hcsSeq, payload: e.payload, ref: e.refId, type: e.type })
+        : null;
+      return { type: e.type, refId: e.refId, payloadHash: e.payloadHash, localOk, hcsTopic: e.hcsTopic, hcsSeq: e.hcsSeq, hcsError: e.hcsError, createdAt: e.createdAt, hedera };
+    })),
   });
 }

@@ -1,9 +1,9 @@
 import { recordSubmission } from "@tradynt/agents";
-import { getEvmClient, getStore } from "@/lib/db";
+import { getAuditedStore, getEvmClient } from "@/lib/db";
 
 // The wallet reports what it submitted; the server verifies it on-chain itself.
 export async function POST(req: Request, ctx: RouteContext<"/api/proposals/[id]/submitted">) {
-  const store = getStore();
+  const store = await getAuditedStore();
   if (!store) return Response.json({ ok: false, error: "Database not connected" }, { status: 503 });
   const { id } = await ctx.params;
   const body = (await req.json().catch(() => ({}))) as { transactionIds?: unknown; txHashes?: unknown };

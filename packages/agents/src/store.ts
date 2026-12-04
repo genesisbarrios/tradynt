@@ -40,6 +40,19 @@ export type ExecutionRecord = {
   explorerUrl: string | null; submittedAt: number; confirmedAt: number | null;
 };
 
+export type AuditEventRecord = {
+  type: "decision" | "risk_result" | "proposal" | "approval" | "submission" | "confirmation" | "failure";
+  agentId: string | null;
+  refId: string;
+  payload: unknown;
+  payloadHash: string;
+  hcsTopic: string | null;
+  hcsSeq: number | null;
+  hcsTxId: string | null;
+  hcsError: string | null;
+  createdAt: number;
+};
+
 /** Everything recorded for one decision, in order, for Decision Replay. */
 export type ReplayBundle = {
   decision: DecisionRecord;
@@ -47,6 +60,7 @@ export type ReplayBundle = {
   proposals: ProposalRecord[];
   approvals: ApprovalRecord[];
   executions: ExecutionRecord[];
+  audit: AuditEventRecord[];
 };
 
 export interface Store {
@@ -62,6 +76,7 @@ export interface Store {
   portfolioState(agentId: string, live: { valueUsd: number; exposureUsd: number }): Promise<PortfolioState>;
   killSwitchActive(): Promise<boolean>;
   /** Dedup for inputs that cost an LLM call (e.g. headlines). */
+  saveAuditEvent(e: AuditEventRecord): Promise<void>;
   hasSeen(key: string): Promise<boolean>;
   markSeen(key: string): Promise<void>;
 }
@@ -114,6 +129,8 @@ export class MemoryStore implements Store {
     };
   }
   async killSwitchActive() { return this.killSwitch; }
+  audit: AuditEventRecord[] = [];
+  async saveAuditEvent(e: AuditEventRecord) { this.audit.push(e); }
   seen = new Set<string>();
   async hasSeen(key: string) { return this.seen.has(key); }
   async markSeen(key: string) { this.seen.add(key); }
