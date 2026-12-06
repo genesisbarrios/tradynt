@@ -11,11 +11,11 @@ export type HederaStep = { description: string; transactionId: string; bytes: st
 
 let connector: Promise<DAppConnector> | null = null;
 
-export const walletConnectConfigured = () => !!process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
+export const walletConnectConfigured = () => !!process.env.WALLETCONNECT_PROJECT_ID;
 
 async function getConnector(): Promise<DAppConnector> {
-  const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
-  if (!projectId) throw new Error("NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is not set");
+  const projectId = process.env.WALLETCONNECT_PROJECT_ID;
+  if (!projectId) throw new Error("WALLETCONNECT_PROJECT_ID is not set");
   connector ??= (async () => {
     const [{ DAppConnector, HederaJsonRpcMethod, HederaSessionEvent, HederaChainId }, { LedgerId }] = await Promise.all([
       import("@hashgraph/hedera-wallet-connect"),

@@ -157,7 +157,7 @@ function ProposalCard({ p, now }: { p: Proposal; now: number }) {
           {p.decoded.steps.map((st, i) => <Step key={i} s={st} i={i} />)}
           {p.chain === "hedera-testnet" && !walletConnectConfigured() ? (
             <button disabled title="HashPack connects through WalletConnect" className="mt-2 w-full rounded border border-line px-3 py-2 text-sm text-muted cursor-not-allowed">
-              Sign in HashPack (set NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID)
+              Sign in HashPack (set WALLETCONNECT_PROJECT_ID)
             </button>
           ) : (
             <button
