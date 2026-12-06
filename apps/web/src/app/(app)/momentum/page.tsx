@@ -5,10 +5,17 @@ import { Badge, NotConnected, PageHeader, Panel, signalTone, Stat } from "@/comp
 import { ago, fmt, useLive } from "@/lib/useLive";
 import type { MomentumResponse } from "@/lib/types";
 
+type DecisionsResponse = {
+  connected: boolean;
+  decisions: { id: string; action: string; model: string | null; createdAt: number; analysis: { recommendation: string; confidence: number; explanation: string; invalidation?: string } | null }[];
+};
+
 export default function MomentumPage() {
   const { data, error } = useLive<MomentumResponse>("/api/momentum", 60_000);
   const s = data?.snapshot;
   const q = data?.testnetQuote;
+  const decisions = useLive<DecisionsResponse>("/api/decisions?agent=momentum", 60_000);
+  const latest = decisions.data?.decisions.find((d) => d.analysis);
 
   return (
     <>
@@ -55,8 +62,21 @@ export default function MomentumPage() {
           </div>
         </Panel>
 
-        <Panel title="AI analysis" right={<Badge>Claude</Badge>}>
-          <NotConnected what="Claude analysis" needs="Add ANTHROPIC_API_KEY to .env. The rule signal above is live; Claude explains it and can only lower conviction." />
+        <Panel title="AI analysis" right={latest ? <Badge tone={latest.model?.includes("no AI") ? "warn" : "accent"}>{latest.model ?? "—"}</Badge> : <Badge>Claude</Badge>}>
+          {!decisions.data?.connected ? (
+            <NotConnected what="AI analysis" needs="The worker stores each analysis in the database; set DATABASE_URL for the web app and the worker." />
+          ) : !latest ? (
+            <p className="text-sm text-muted">No analysis yet. The worker asks for one only when the rules signal BUY or SELL; on HOLD there is nothing to analyze.</p>
+          ) : (
+            <div className="text-sm space-y-2">
+              <div className="flex items-center gap-2">
+                <Badge tone={signalTone(latest.analysis!.recommendation) as never}>{latest.analysis!.recommendation}</Badge>
+                <span className="text-muted text-xs">confidence {latest.analysis!.confidence} · {ago(latest.createdAt)}</span>
+              </div>
+              <p className="leading-snug">{latest.analysis!.explanation}</p>
+              {latest.analysis!.invalidation && <p className="text-xs text-muted">Invalidation: {latest.analysis!.invalidation}</p>}
+            </div>
+          )}
         </Panel>
       </div>
 

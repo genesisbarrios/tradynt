@@ -10,6 +10,6 @@ export async function GET(req: Request) {
   const decisions = await store.listDecisions(agent, 100);
   return Response.json({
     connected: true,
-    decisions: decisions.map((d) => ({ id: d.id, agentId: d.agentId, action: d.action, confidence: d.confidence, subject: d.subject, model: d.model, createdAt: d.createdAt })),
+    decisions: decisions.map((d) => ({ id: d.id, agentId: d.agentId, action: d.action, confidence: d.confidence, subject: d.subject, model: d.model, analysis: d.analysis ?? null, createdAt: d.createdAt })),
   });
 }
