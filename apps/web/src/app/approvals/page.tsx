@@ -220,7 +220,7 @@ export default function ApprovalsPage() {
                   <td>{p.agentId}</td>
                   <td><Badge tone={sideTone(p.summary.side) as never}>{p.summary.side}</Badge></td>
                   <td className="num">{p.summary.question ?? p.summary.asset}</td>
-                  <td className="num">{p.summary.sizeUsd ? `$${p.summary.sizeUsd}` : p.summary.stake}</td>
+                  <td className="num">{p.summary.sizeUsd ? `$${p.summary.sizeUsd}` : p.summary.stake ?? p.summary.pay}</td>
                   <td><Badge tone={statusTone(p.status) as never}>{p.status.replace("_", " ")}</Badge></td>
                 </tr>
               ))}

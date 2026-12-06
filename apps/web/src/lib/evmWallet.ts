@@ -40,7 +40,7 @@ export async function sendCalls(w: Eip1193, from: string, calls: EvmCall[], onSt
   const hashes: string[] = [];
   for (const [i, c] of calls.entries()) {
     if (c.chainId !== 11155111) throw new Error(`Unexpected chain ${c.chainId}`);
-    const hash = (await w.request({ method: "eth_sendTransaction", params: [{ from, to: c.to, data: c.data, value: "0x0" }] })) as string;
+    const hash = (await w.request({ method: "eth_sendTransaction", params: [{ from, to: c.to, data: c.data, value: `0x${BigInt(c.value || "0").toString(16)}` }] })) as string;
     onStep(i, hash);
     await waitForReceipt(w, hash);
     hashes.push(hash);

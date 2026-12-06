@@ -32,7 +32,7 @@ export type OnchainMarket = {
 };
 
 /** A transaction for the user's wallet to sign. Never signed server-side. */
-export type UnsignedEvmCall = { chainId: number; to: Address; data: Hex; value: "0"; description: string };
+export type UnsignedEvmCall = { chainId: number; to: Address; data: Hex; value: string; description: string }; // value in wei
 
 export function sepoliaClient(rpcUrl = process.env.SEPOLIA_RPC_URL): PublicClient {
   return createPublicClient({ chain: sepolia, transport: http(rpcUrl) }) as PublicClient;

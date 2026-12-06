@@ -3,6 +3,7 @@ import { AccountAllowanceApproveTransaction, ContractExecuteTransaction, Transac
 import { Interface } from "ethers";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { BINARY_MARKET_ABI } from "./evm/binaryMarket";
+import { decodeUniswapSwap } from "./evm/uniswap";
 import { ROUTER_ABI } from "./hedera/saucerswap";
 
 // Decodes a proposal's stored unsigned payload into what will actually execute, so the approval
@@ -88,6 +89,12 @@ function decodeHederaStep(s: { description: string; bytes: string }): DecodedSte
 
 function decodeEvmStep(c: { description: string; to: string; data: Hex; value: string; chainId: number }): DecodedStep {
   const base = { description: c.description, kind: "EvmCall", to: c.to, value: `${c.value} wei`, memo: `chain ${c.chainId}` };
+  try {
+    const u = decodeUniswapSwap(c.to, c.data);
+    if (u) return { ...base, kind: "UniswapSwap", calls: [{ fn: u.target === "proxy" ? "execute (Uniswap proxy → Universal Router)" : "execute (Universal Router)", args: u.args }] };
+  } catch (e) {
+    return { ...base, calls: [], error: `Uniswap swap calldata did not decode: ${(e as Error).message}` };
+  }
   for (const abi of [BINARY_MARKET_ABI, erc20Abi] as const) {
     try {
       const d = decodeFunctionData({ abi, data: c.data });

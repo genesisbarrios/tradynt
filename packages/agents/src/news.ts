@@ -6,11 +6,12 @@ import { DEFAULT_RISK_CONFIG, evaluateRisk, type RiskConfig, type RiskResult } f
 import { estimateEvent, matchHeadlineToMarkets, type Analyst, type EventAnalysis } from "@tradynt/llm";
 import {
   BINARY_MARKET_ABI, buildMarketBuy, collateralOf, buildUsdcApprove, listMarkets, quoteMarketBuy, usdcState,
-  type OnchainMarket, type UnsignedEvmCall,
+  type OnchainMarket, type UniswapApi, type UnsignedEvmCall,
 } from "@tradynt/execution";
 import { hashPayload } from "@tradynt/audit";
 import type { ProposalRecord, Store } from "./store";
 import { allocationCapUsd } from "./momentum";
+import { proposeCollateralSwap, type CollateralResult } from "./collateral";
 
 export const NEWS_AGENT = { id: "news", ens: "news.tradynt.eth" } as const;
 
@@ -38,7 +39,7 @@ export type NewsEstimate = {
   proposal: ProposalRecord | null;
 };
 
-export type NewsTickResult = { headlinesConsidered: number; llmCalls: number; estimates: NewsEstimate[]; notes: string[] };
+export type NewsTickResult = { headlinesConsidered: number; llmCalls: number; estimates: NewsEstimate[]; notes: string[]; collateral?: CollateralResult | null };
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const iso = (sec: number) => new Date(sec * 1000).toISOString();
@@ -59,6 +60,9 @@ export async function tickNews(ctx: {
   maxHeadlines?: number;
   minRelevance?: number;
   slippageBps?: number;
+  /** Uniswap API client; when set, low USDC collateral triggers an ETH -> USDC swap proposal. */
+  uniswap?: UniswapApi | null;
+  collateral?: { amountInWei: bigint; minUsdc: number };
   now?: () => number;
 }): Promise<NewsTickResult> {
   const now = ctx.now ?? (() => Math.floor(Date.now() / 1000));
@@ -67,13 +71,26 @@ export async function tickNews(ctx: {
   const estimates: NewsEstimate[] = [];
   let llmCalls = 0;
 
+  let collateral: CollateralResult | null = null;
+  if (ctx.uniswap) {
+    try {
+      collateral = await proposeCollateralSwap({
+        store: ctx.store, client: ctx.client, uniswap: ctx.uniswap, agentId: NEWS_AGENT.id, userAddress: ctx.userAddress,
+        usdc: await collateralOf(ctx.client, ctx.marketAddress),
+        amountInWei: ctx.collateral?.amountInWei ?? 10_000_000_000_000_000n, minUsdc: ctx.collateral?.minUsdc ?? 5, now,
+      });
+    } catch (e) {
+      notes.push(`Collateral swap failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   if (!ctx.analyst) {
-    return { headlinesConsidered: 0, llmCalls, estimates, notes: ["No LLM configured; the News Trader needs Claude to read headlines."] };
+    return { headlinesConsidered: 0, llmCalls, estimates, collateral, notes: [...notes, "No LLM configured; the News Trader needs Claude to read headlines."] };
   }
 
   // Only Tradynt's own open markets are tradable; each mirrors a Polymarket question.
   const open = (await listMarkets(ctx.client, ctx.marketAddress)).filter((m) => m.outcome === "Unresolved" && m.closesAt > now());
-  if (open.length === 0) return { headlinesConsidered: 0, llmCalls, estimates, notes: ["No open Tradynt markets."] };
+  if (open.length === 0) return { headlinesConsidered: 0, llmCalls, estimates, collateral, notes: [...notes, "No open Tradynt markets."] };
   const cfg: RiskConfig = { ...baseCfg, allowlist: { ...baseCfg.allowlist, sepolia: open.map((m) => `${ctx.marketAddress}:${m.id}`) } };
 
   const refs = new Map<number, number | null>();
@@ -110,7 +127,7 @@ export async function tickNews(ctx: {
       estimates.push(await estimateAndPropose({ ...ctx, cfg, now, headline: h, market, openMarkets: open, referenceYes: refs.get(market.id) ?? null }));
     }
   }
-  return { headlinesConsidered: fresh.length, llmCalls, estimates, notes };
+  return { headlinesConsidered: fresh.length, llmCalls, estimates, notes, collateral };
 }
 
 /** Estimate one market from one headline, decide, risk-check and (if it passes) build the proposal. */

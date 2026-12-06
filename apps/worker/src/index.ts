@@ -7,12 +7,14 @@
 //   HEDERA_USER_ACCOUNT_ID  user's HashPack account (0.0.x)           -> Momentum Trader
 //   SEPOLIA_RPC_URL, BINARY_MARKET_ADDRESS, SEPOLIA_USER_ADDRESS        -> News Trader
 //   HEDERA_OPERATOR_ID, HEDERA_OPERATOR_KEY, HEDERA_AUDIT_TOPIC_ID -> audit hashes published to HCS
+//   UNISWAP_API_KEY                                                    -> News Trader proposes ETH->USDC collateral swaps
+//   NEWS_COLLATERAL_ETH (0.01), NEWS_MIN_USDC (5)                      -> swap size, and the USDC balance that triggers it
 //   MOMENTUM_INTERVAL_SEC (300), NEWS_INTERVAL_SEC (600)
 // Flags: --once runs each enabled agent one time and exits.
-import { isAddress, type Address } from "viem";
+import { isAddress, parseEther, type Address } from "viem";
 import { MemoryStore, PgStore, postgresDb, publisherFromEnv, tickMomentum, tickNews, withAudit, type Store } from "@tradynt/agents";
 import { ClaudeAnalyst, type Analyst } from "@tradynt/llm";
-import { sepoliaClient } from "@tradynt/execution";
+import { UniswapApi, sepoliaClient } from "@tradynt/execution";
 
 const env = process.env;
 const once = process.argv.includes("--once");
@@ -55,13 +57,17 @@ const market = env.BINARY_MARKET_ADDRESS;
 const sepoliaUser = env.SEPOLIA_USER_ADDRESS;
 if (env.SEPOLIA_RPC_URL && market && isAddress(market) && sepoliaUser && isAddress(sepoliaUser)) {
   const client = sepoliaClient(env.SEPOLIA_RPC_URL);
+  const uniswap = env.UNISWAP_API_KEY ? new UniswapApi(env.UNISWAP_API_KEY) : null;
+  if (!uniswap) log("news", "UNISWAP_API_KEY not set: no collateral swaps (the agent can't top up USDC)");
+  const collateral = { amountInWei: parseEther(env.NEWS_COLLATERAL_ETH ?? "0.01"), minUsdc: Number(env.NEWS_MIN_USDC ?? 5) };
   jobs.push({
     name: "news",
     intervalSec: Number(env.NEWS_INTERVAL_SEC ?? 600),
     run: async () => {
-      const r = await tickNews({ store, analyst, client, marketAddress: market as Address, userAddress: sepoliaUser as Address });
+      const r = await tickNews({ store, analyst, client, marketAddress: market as Address, userAddress: sepoliaUser as Address, uniswap, collateral });
       return {
         headlines: r.headlinesConsidered, llmCalls: r.llmCalls, notes: r.notes,
+        collateral: r.collateral ? { action: r.collateral.action, reason: r.collateral.reason, proposal: r.collateral.proposal?.id ?? null } : null,
         estimates: r.estimates.map((e) => ({
           market: e.market.id, action: e.action, riskPass: e.risk?.pass ?? null, proposal: e.proposal?.id ?? null, error: e.analysisError,
         })),

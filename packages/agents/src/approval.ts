@@ -1,9 +1,9 @@
-import type { Address, Hex, PublicClient } from "viem";
+import { formatEther, type Address, type Hex, type PublicClient } from "viem";
 import type { Check } from "@tradynt/risk";
 import { SEPOLIA } from "@tradynt/shared";
 import {
   decodeProposalPayload, getHederaBalances, quoteExactInput, quoteMarketBuy, readMarket, usdcState, collateralOf,
-  verifyHederaTx, verifyMarketBuy, type DecodedProposal,
+  verifyHederaTx, verifyMarketBuy, verifyUniswapSwap, type DecodedProposal, type UniswapApi,
 } from "@tradynt/execution";
 import type { ProposalRecord, Store } from "./store";
 
@@ -23,7 +23,7 @@ export async function approveProposal(
   store: Store,
   proposalId: string,
   wallet: string,
-  deps: { evmClient?: PublicClient; now?: () => number } = {},
+  deps: { evmClient?: PublicClient; uniswap?: UniswapApi | null; now?: () => number } = {},
 ): Promise<ApprovalResult> {
   const now = (deps.now ?? (() => Math.floor(Date.now() / 1000)))();
   const checks: Check[] = [];
@@ -44,6 +44,7 @@ export async function approveProposal(
 
   try {
     if (p.chain === "hedera-testnet") await recheckHedera(p, decoded, wallet, add);
+    else if (p.venue === "uniswap") await recheckUniswap(p, decoded, wallet, add, deps.evmClient, deps.uniswap, now);
     else await recheckSepolia(p, decoded, wallet, add, deps.evmClient);
   } catch (e) {
     add("fresh_quote", false, `Could not re-check the trade: ${(e as Error).message}`);
@@ -88,6 +89,24 @@ async function recheckHedera(p: ProposalRecord, d: DecodedProposal, wallet: stri
     const needTinybar = amountIn + 200_000_000n; // + 2 HBAR for fees
     add("balance", bal.hbarTinybar >= needTinybar, `Holds ${Number(bal.hbarTinybar) / 1e8} HBAR; needs ${Number(needTinybar) / 1e8} incl. fees.`);
   }
+}
+
+async function recheckUniswap(p: ProposalRecord, d: DecodedProposal, wallet: string, add: Add, client: PublicClient | undefined, uniswap: UniswapApi | null | undefined, now: number) {
+  if (!client) { add("fresh_quote", false, "No Sepolia client configured."); return; }
+  if (!uniswap) { add("fresh_quote", false, "UNISWAP_API_KEY is not set, so the swap can't be re-quoted."); return; }
+  add("wallet", !!p.summary.wallet && p.summary.wallet.toLowerCase() === wallet.toLowerCase(), `Proposed for ${p.summary.wallet ?? "unknown"}; connected ${wallet}.`);
+  const swapStep = d.steps.find((s) => s.kind === "UniswapSwap");
+  const q = p.quote as { amountIn: string; minOut: string; tokenIn: Address; tokenOut: Address };
+  if (!swapStep || !q?.minOut) { add("fresh_quote", false, "No Uniswap swap found in the proposal."); return; }
+  const deadline = Number(swapStep.calls[0]?.args.deadline);
+  add("deadline", deadline > now + 30, `Swap deadline ${new Date(deadline * 1000).toISOString()}.`);
+  const amountIn = BigInt(q.amountIn);
+  const fresh = await uniswap.quote({ swapper: wallet as Address, tokenIn: q.tokenIn, tokenOut: q.tokenOut, amount: amountIn, slippagePct: 0.5 });
+  const out = BigInt(fresh.quote.output?.amount ?? "0");
+  add("fresh_quote", out >= BigInt(q.minOut), `Fresh Uniswap quote ${Number(out) / 1e6} USDC vs minimum ${Number(q.minOut) / 1e6}.`);
+  const eth = await client.getBalance({ address: wallet as Address });
+  const value = BigInt(swapStep.value?.replace(/ wei$/, "") ?? "0");
+  add("balance", eth > value, `Holds ${formatEther(eth)} ETH; the swap sends ${formatEther(value)} plus gas.`);
 }
 
 async function recheckSepolia(p: ProposalRecord, d: DecodedProposal, wallet: string, add: Add, client?: PublicClient) {
@@ -162,6 +181,22 @@ export async function recordSubmission(
   const hashes = submitted.txHashes ?? [];
   const client = deps.evmClient;
   const d = decodeProposalPayload(p);
+  if (p.venue === "uniswap") {
+    const swapStep = d.steps.find((s) => s.kind === "UniswapSwap");
+    const q = p.quote as { minOut: string; tokenOut: Address };
+    if (!client || !swapStep?.to || hashes.length === 0 || !p.summary.wallet) {
+      return { ok: false, status: "failed", detail: "Missing transaction hash, client or wallet.", explorerUrl: null };
+    }
+    const last = hashes[hashes.length - 1]!;
+    const explorerUrl = `${SEPOLIA.explorer}/tx/${last}`;
+    await store.saveExecution({ proposalId, txId: hashes.join(","), status: "submitted", receipt: null, explorerUrl, submittedAt, confirmedAt: null });
+    await store.setProposalStatus(proposalId, "submitted");
+    const v = await verifyUniswapSwap(client, last, { wallet: p.summary.wallet as Address, to: swapStep.to as Address, tokenOut: q.tokenOut, minOut: BigInt(q.minOut) });
+    const receipt = { blockNumber: v.blockNumber.toString(), received: v.received.toString(), gasUsed: v.gasUsed.toString(), status: v.status };
+    await store.saveExecution({ proposalId, txId: hashes.join(","), status: v.ok ? "confirmed" : "failed", receipt, explorerUrl, submittedAt, confirmedAt: now() });
+    await store.setProposalStatus(proposalId, v.ok ? "confirmed" : "failed");
+    return { ok: v.ok, status: v.ok ? "confirmed" : "failed", detail: v.ok ? `Received ${Number(v.received) / 1e6} USDC in block ${receipt.blockNumber}.` : "Receipt did not show at least the minimum USDC arriving.", explorerUrl };
+  }
   const buyStep = d.steps.find((s) => s.calls[0]?.fn === "buy");
   if (!client || !buyStep?.to || hashes.length === 0 || !p.summary.wallet) {
     return { ok: false, status: "failed", detail: "Missing transaction hash, client or wallet.", explorerUrl: null };

@@ -1,6 +1,6 @@
 import "server-only";
 import { PgStore, postgresDb, publisherFromEnv, withAudit } from "@tradynt/agents";
-import { sepoliaClient } from "@tradynt/execution";
+import { UniswapApi, sepoliaClient } from "@tradynt/execution";
 import type { PublicClient } from "viem";
 
 // One Postgres pool per server process (survives dev hot reloads). Null until DATABASE_URL is set.
@@ -31,4 +31,12 @@ const e = globalThis as unknown as { __tradyntEvm?: PublicClient | null };
 export function getEvmClient(): PublicClient | null {
   if (e.__tradyntEvm === undefined) e.__tradyntEvm = process.env.SEPOLIA_RPC_URL ? sepoliaClient(process.env.SEPOLIA_RPC_URL) : null;
   return e.__tradyntEvm;
+}
+
+const u = globalThis as unknown as { __tradyntUniswap?: UniswapApi | null };
+
+/** Uniswap API client for re-quoting collateral swaps at approval. Null until UNISWAP_API_KEY is set. */
+export function getUniswap(): UniswapApi | null {
+  if (u.__tradyntUniswap === undefined) u.__tradyntUniswap = process.env.UNISWAP_API_KEY ? new UniswapApi(process.env.UNISWAP_API_KEY) : null;
+  return u.__tradyntUniswap;
 }
