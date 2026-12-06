@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { Badge, NotConnected, PageHeader, Panel } from "@/components/ui";
 import { ago, useLive } from "@/lib/useLive";
 
@@ -138,9 +139,11 @@ function ReplayView({ id }: { id: string }) {
   );
 }
 
-export default function ReplayPage() {
+function Replay() {
   const { data, error } = useLive<{ connected: boolean; decisions: DecisionRow[] }>("/api/decisions", 30_000);
-  const [sel, setSel] = useState<string | null>(null);
+  // Deep link from the Risk Center: /replay?d=<decision id>
+  const linked = useSearchParams().get("d");
+  const [sel, setSel] = useState<string | null>(linked && /^[0-9a-f-]{36}$/i.test(linked) ? linked : null);
   const [tradesOnly, setTradesOnly] = useState(true);
   const list = (data?.decisions ?? []).filter((d) => !tradesOnly || d.action !== "HOLD");
   const selected = sel ?? list[0]?.id ?? null;
@@ -174,4 +177,8 @@ export default function ReplayPage() {
       )}
     </>
   );
+}
+
+export default function ReplayPage() {
+  return <Suspense><Replay /></Suspense>;
 }

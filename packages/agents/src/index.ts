@@ -4,3 +4,4 @@ export * from "./news";
 export * from "./pgStore";
 export * from "./approval";
 export * from "./audited";
+export * from "./killSwitch";

@@ -200,6 +200,29 @@ export class PgStore implements Store {
     }
   }
 
+  /** Current stop state for the Risk Center. A missing row reads as stopped (fail closed). */
+  async killSwitchStatus(): Promise<{ active: boolean; reason: string | null; updatedAt: number | null }> {
+    const [r] = await this.db.query<{ active: boolean; reason: string | null; updated_at: string | number }>(
+      `select active, reason, extract(epoch from updated_at)::bigint as updated_at from kill_switch where id = 1`);
+    return r ? { active: r.active, reason: r.reason, updatedAt: Number(r.updated_at) } : { active: true, reason: "kill_switch row missing", updatedAt: null };
+  }
+
+  /** Latest risk evaluations across all agents, with the decision they belong to. */
+  async recentRiskChecks(limit = 50): Promise<(RiskRecord & { agentId: string; action: string; subject: string })[]> {
+    const rows = await this.db.query<{
+      decision_id: string; phase: RiskRecord["phase"]; pass: boolean; checks: RiskRecord["checks"]; config: RiskRecord["config"];
+      created_at: string | number; agent_id: string; action: string; subject: string;
+    }>(
+      `select r.decision_id, r.phase, r.pass, r.checks, r.config, extract(epoch from r.created_at)::bigint as created_at,
+              d.agent_id, d.action, d.subject
+       from risk_checks r join decisions d on d.id = r.decision_id
+       order by r.created_at desc, r.id desc limit ${Math.floor(limit)}`);
+    return rows.map((r) => ({
+      decisionId: r.decision_id, phase: r.phase, pass: r.pass, checks: r.checks, config: r.config, createdAt: Number(r.created_at),
+      agentId: r.agent_id, action: r.action, subject: r.subject,
+    }));
+  }
+
   async setKillSwitch(active: boolean, reason: string | null) {
     await this.db.query(`update kill_switch set active = $1, reason = $2, updated_at = now() where id = 1`, [active, reason]);
   }

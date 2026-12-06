@@ -87,8 +87,21 @@ describe("PgStore against the real migration", () => {
     expect(await store.killSwitchActive()).toBe(false);
     await store.setKillSwitch(true, "test");
     expect(await store.killSwitchActive()).toBe(true);
+    expect(await store.killSwitchStatus()).toMatchObject({ active: true, reason: "test" });
     await pg.query("delete from kill_switch");
     expect(await store.killSwitchActive()).toBe(true);
+    expect((await store.killSwitchStatus()).active).toBe(true);
+  });
+
+  it("recent risk checks come newest first with their decision", async () => {
+    const d = decision();
+    await store.saveDecision(d);
+    await store.saveRisk({ decisionId: d.id, phase: "propose", pass: true, checks: [], config: DEFAULT_RISK_CONFIG, createdAt: NOW - 5 });
+    await store.saveRisk({ decisionId: d.id, phase: "approve", pass: false, checks: [{ name: "slippage", pass: false, detail: "too high" }], config: DEFAULT_RISK_CONFIG, createdAt: NOW });
+    const rows = await store.recentRiskChecks(10);
+    expect(rows.map((r) => [r.phase, r.pass, r.agentId, r.action, r.subject])).toEqual([
+      ["approve", false, "momentum", "BUY", "SAUCE/HBAR"], ["propose", true, "momentum", "BUY", "SAUCE/HBAR"],
+    ]);
   });
 
   it("seen keys", async () => {
