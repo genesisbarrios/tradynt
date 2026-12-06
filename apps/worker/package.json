@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@tradynt/agents": "workspace:*",
+    "@tradynt/ens": "workspace:*",
     "@tradynt/execution": "workspace:*",
     "@tradynt/llm": "workspace:*",
     "tsx": "^4",

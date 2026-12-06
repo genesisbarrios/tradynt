@@ -15,6 +15,7 @@
     "@hiero-ledger/sdk": "^2.91.0",
     "@tradynt/agents": "workspace:*",
     "@tradynt/audit": "workspace:*",
+    "@tradynt/ens": "workspace:*",
     "@tradynt/execution": "workspace:*",
     "@tradynt/market-data": "workspace:*",
     "@tradynt/risk": "workspace:*",
@@ -27,6 +28,7 @@
     "@types/node": "^22",
     "tsx": "^4",
     "typescript": "^5.7",
+    "viem": "^2.58.10",
     "vitest": "^3"
   }
 }

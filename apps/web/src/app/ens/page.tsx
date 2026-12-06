@@ -1,4 +1,5 @@
-import { NotConnected, PageHeader, Panel } from "@/components/ui";
+import { PageHeader, Panel } from "@/components/ui";
+import { EnsDirectory, EnsPermissions } from "@/components/EnsDirectory";
 import { SEPOLIA } from "@tradynt/shared";
 
 const STEPS = [
@@ -26,9 +27,12 @@ export default function EnsPage() {
           </dl>
         </Panel>
       </div>
-      <Panel title="Directory" className="mt-4">
-        <NotConnected what="Agent directory" needs="Resolves live from Sepolia once tradynt.eth and the agent subnames are registered (needs a funded Sepolia wallet)." />
+      <Panel title="Permissions (Enhanced Access Control)" className="mt-4">
+        <EnsPermissions />
       </Panel>
+      <div className="mt-4">
+        <EnsDirectory />
+      </div>
     </>
   );
 }

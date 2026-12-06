@@ -10,11 +10,14 @@
 //   UNISWAP_API_KEY                                                    -> News Trader proposes ETH->USDC collateral swaps
 //   NEWS_COLLATERAL_ETH (0.01), NEWS_MIN_USDC (5)                      -> swap size, and the USDC balance that triggers it
 //   MOMENTUM_INTERVAL_SEC (300), NEWS_INTERVAL_SEC (600)
+//   ENS_MOMENTUM_AGENT_KEY, ENS_NEWS_AGENT_KEY (+ SEPOLIA_RPC_URL)     -> each agent publishes its agent.status ENS record
+//   ENS_STATUS_INTERVAL_SEC (1800)                                     -> at most one status write per agent per interval
 // Flags: --once runs each enabled agent one time and exits.
 import { isAddress, parseEther, type Address } from "viem";
 import { MemoryStore, PgStore, postgresDb, publisherFromEnv, tickMomentum, tickNews, withAudit, type Store } from "@tradynt/agents";
 import { ClaudeAnalyst, type Analyst } from "@tradynt/llm";
 import { UniswapApi, sepoliaClient } from "@tradynt/execution";
+import { AGENTS, EnsStatusUpdater } from "@tradynt/ens";
 
 const env = process.env;
 const once = process.argv.includes("--once");
@@ -34,6 +37,24 @@ if (!analyst) log("worker", "ANTHROPIC_API_KEY not set: agents record signals bu
 
 type Job = { name: string; intervalSec: number; run: () => Promise<unknown> };
 const jobs: Job[] = [];
+
+// ENS agent.status: written with each agent's scoped key (it can set only that record on its own resolver).
+const ensStatus = new Map<string, EnsStatusUpdater>();
+if (env.SEPOLIA_RPC_URL) {
+  const client = sepoliaClient(env.SEPOLIA_RPC_URL);
+  for (const a of AGENTS) {
+    const key = a.keyEnv ? env[a.keyEnv] : undefined;
+    if (key) ensStatus.set(a.id, new EnsStatusUpdater(client, a, key as `0x${string}`, { rpcUrl: env.SEPOLIA_RPC_URL, minIntervalSec: Number(env.ENS_STATUS_INTERVAL_SEC ?? 1800) }));
+  }
+}
+log("ens", ensStatus.size ? `status updates for ${[...ensStatus.keys()].join(", ")}` : "no ENS agent keys set: agent.status records are not updated");
+
+async function publishStatus(agentId: string, lastAction: string | null) {
+  const u = ensStatus.get(agentId);
+  if (!u) return;
+  const r = await u.update({ state: stopping ? "stopped" : "running", lastTick: Math.floor(Date.now() / 1000), lastAction });
+  if (r.reason !== "rate-limited") log(agentId, r.written ? "ens status written" : "ens status not written", { reason: r.reason, hash: r.hash });
+}
 
 const hederaUser = env.HEDERA_USER_ACCOUNT_ID;
 if (hederaUser && /^0\.0\.\d+$/.test(hederaUser)) {
@@ -87,9 +108,21 @@ async function runJob(j: Job) {
   try {
     const out = await j.run();
     log(j.name, "tick", { ms: Date.now() - started, ...((out as object) ?? {}) });
+    await publishStatus(j.name, summarize(out));
   } catch (e) {
     log(j.name, "tick failed", { ms: Date.now() - started, error: e instanceof Error ? e.message : String(e) });
+    await publishStatus(j.name, "last tick failed");
   }
+}
+
+function summarize(out: unknown): string | null {
+  const o = (out ?? {}) as { action?: string; signal?: string | null; proposal?: string | null; estimates?: { proposal: string | null }[]; headlines?: number };
+  if (o.action) return `${o.signal ?? "no signal"} → ${o.action}${o.proposal ? " (proposal awaiting approval)" : ""}`;
+  if (o.estimates) {
+    const n = o.estimates.filter((e) => e.proposal).length;
+    return `${o.headlines ?? 0} headlines, ${o.estimates.length} markets checked, ${n} proposal${n === 1 ? "" : "s"}`;
+  }
+  return null;
 }
 
 function schedule(j: Job) {
