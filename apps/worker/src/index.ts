@@ -3,7 +3,7 @@
 //
 // Env (all optional; missing pieces disable the matching agent instead of crashing):
 //   DATABASE_URL            Supabase Postgres connection string (else in-memory, for local runs)
-//   ANTHROPIC_API_KEY       Claude; without it no trades pass the confidence check
+//   ANTHROPIC_API_KEY       Claude; without it a rule-based analyst (no AI) is used
 //   HEDERA_USER_ACCOUNT_ID  user's HashPack account (0.0.x)           -> Momentum Trader
 //   SEPOLIA_RPC_URL, BINARY_MARKET_ADDRESS, SEPOLIA_USER_ADDRESS        -> News Trader
 //   HEDERA_OPERATOR_ID, HEDERA_OPERATOR_KEY, HEDERA_AUDIT_TOPIC_ID -> audit hashes published to HCS
@@ -15,7 +15,7 @@
 // Flags: --once runs each enabled agent one time and exits.
 import { isAddress, parseEther, type Address } from "viem";
 import { MemoryStore, PgStore, postgresDb, publisherFromEnv, tickMomentum, tickNews, withAudit, type Store } from "@tradynt/agents";
-import { ClaudeAnalyst, type Analyst } from "@tradynt/llm";
+import { ClaudeAnalyst, RuleAnalyst, type Analyst } from "@tradynt/llm";
 import { UniswapApi, sepoliaClient } from "@tradynt/execution";
 import { AGENTS, EnsStatusUpdater } from "@tradynt/ens";
 
@@ -32,8 +32,8 @@ const store: Store = withAudit(db ? new PgStore(db) : new MemoryStore(), publish
 if (!db) log("worker", "DATABASE_URL not set: using in-memory store (proposals are not visible to the web app)");
 log("audit", publisher ? `publishing to Hedera topic ${publisher.topicId}` : "HEDERA_OPERATOR_ID/KEY/AUDIT_TOPIC_ID not set: audit hashes recorded locally only");
 
-const analyst: Analyst | null = env.ANTHROPIC_API_KEY ? new ClaudeAnalyst() : null;
-if (!analyst) log("worker", "ANTHROPIC_API_KEY not set: agents record signals but cannot pass the confidence check");
+const analyst: Analyst = env.ANTHROPIC_API_KEY ? new ClaudeAnalyst() : new RuleAnalyst();
+if (!env.ANTHROPIC_API_KEY) log("worker", "ANTHROPIC_API_KEY not set: using rule-based analyst (no AI). Momentum trades on rule confidence; News Trader proposes no positions");
 
 type Job = { name: string; intervalSec: number; run: () => Promise<unknown> };
 const jobs: Job[] = [];

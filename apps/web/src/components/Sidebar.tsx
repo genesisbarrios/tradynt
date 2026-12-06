@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const NAV = [
-  ["/", "Overview"],
+  ["/dashboard", "Overview"],
   ["/momentum", "Momentum Trader"],
   ["/news", "News Trader"],
   ["/markets", "Markets"],
@@ -27,7 +27,7 @@ export function Sidebar() {
       </div>
       <nav className="flex-1 py-3">
         {NAV.map(([href, label]) => {
-          const active = href === "/" ? path === "/" : path.startsWith(href);
+          const active = path.startsWith(href);
           return (
             <Link
               key={href}
